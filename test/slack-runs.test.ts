@@ -61,6 +61,12 @@ describe('resultText', () => {
     expect(resultText({ workflow: 'wf', state: 'succeeded', started_at: null, ended_at: '2026-01-01T00:00:05Z' }, link)).toContain('duration: unavailable');
     expect(resultText({ workflow: 'wf', state: 'succeeded', started_at: '2026-01-01T00:00:00Z', ended_at: '2026-01-01T00:00:05Z' }, link)).toContain('duration: 5s');
   });
+  it('summarises steps from the recorded attempts, and omits the line when none were recorded', () => {
+    const base = { workflow: 'wf', state: 'failed', started_at: '2026-01-01T00:00:00Z', ended_at: '2026-01-01T00:00:05Z' };
+    expect(resultText({ ...base, steps: { total: 4, succeeded: 3, failed: ['open_pr'] } }, link)).toContain('Steps: 3 of 4 succeeded; failed: `open_pr`');
+    expect(resultText({ ...base, state: 'succeeded', steps: { total: 2, succeeded: 2, failed: [] } }, link)).toContain('Steps: 2 of 2 succeeded\n');
+    expect(resultText({ ...base, steps: null }, link)).not.toContain('Steps:');
+  });
   it('shows failures with an escaped, clipped error and always links to the run', () => {
     const t = resultText({ workflow: 'wf', state: 'failed', error: { message: `<!channel> ${'e'.repeat(800)}` } }, link);
     expect(t).toContain(':x:');

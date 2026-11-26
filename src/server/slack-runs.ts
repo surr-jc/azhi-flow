@@ -62,13 +62,33 @@ export const stripMentions = (text: string) => text.replace(/^(\s*<@[A-Z0-9]+(\|
 export const isAllowed =(s: SlackCommandSettings, slug: string) => s.enabled === true && (s.workflows ?? []).includes(slug);
 
 /** One line for the thread: unknown values read "unavailable", never a guess. */
-export function resultText(r: { workflow: string; state: string; started_at?: string | Date | null; ended_at?: string | Date | null; error?: { message?: unknown } | null }, link: string): string {
+export interface StepSummary {
+  total: number;
+  succeeded: number;
+  /** Node ids whose latest attempt failed. */
+  failed: string[];
+}
+
+/** Latest attempt per node: the step counts for the summary. `null` when the run recorded no attempts. */
+export async function stepSummary(ctx: AppContext, runId: string): Promise<StepSummary | null> {
+  const rows = (
+    await ctx.pool.query(
+      `SELECT DISTINCT ON (node_id) node_id, state FROM node_attempts WHERE run_id=$1 ORDER BY node_id, attempt DESC`,
+      [runId],
+    )
+  ).rows as { node_id: string; state: string }[];
+  if (!rows.length) return null;
+  return { total: rows.length, succeeded: rows.filter((x) => x.state === 'succeeded').length, failed: rows.filter((x) => x.state === 'failed').map((x) => x.node_id) };
+}
+
+export function resultText(r: { workflow: string; state: string; started_at?: string | Date | null; ended_at?: string | Date | null; error?: { message?: unknown } | null; steps?: StepSummary | null }, link: string): string {
   const icon = r.state === 'succeeded' ? ':white_check_mark:' : r.state === 'cancelled' ? ':no_entry_sign:' : ':x:';
   const start = r.started_at ? new Date(r.started_at).getTime() : NaN;
   const end = r.ended_at ? new Date(r.ended_at).getTime() : NaN;
   const duration = Number.isFinite(start) && Number.isFinite(end) && end >= start ? `${Math.round((end - start) / 1000)}s` : 'unavailable';
   const message = typeof r.error?.message === 'string' && r.error.message ? `\nError: ${escapeMrkdwn(clip(r.error.message, 500))}` : '';
-  return `${icon} *${escapeMrkdwn(r.workflow)}* ${r.state.replace('_', ' ')} (duration: ${duration})${message}\n<${link}|Open in mission control>`;
+  const steps = r.steps ? `\nSteps: ${r.steps.succeeded} of ${r.steps.total} succeeded${r.steps.failed.length ? `; failed: ${r.steps.failed.slice(0, 5).map((n) => `\`${escapeMrkdwn(clip(n, 60))}\``).join(', ')}` : ''}` : '';
+  return `${icon} *${escapeMrkdwn(r.workflow)}* ${r.state.replace('_', ' ')} (duration: ${duration})${steps}${message}\n<${link}|Open in mission control>`;
 }
 
 /** Thread to post into for a run, when it was started from Slack and its root message exists. */
@@ -92,7 +112,7 @@ export async function postRunResults(ctx: AppContext, log: (m: string) => void =
       const token = await resolveSecret(ctx, r.workspace_id, 'slack-bot-token');
       if (!token) throw new Error("the secret 'slack-bot-token' is not set");
       const link = runLink(ctx.settings.publicUrl, r.run_id);
-      await postMessage({ token: token.value, apiUrl: ctx.settings.slackApiUrl }, { channel: r.channel, threadTs: r.thread_ts, text: resultText(r, link), dedupeKey: `run-result:${r.run_id}` });
+      await postMessage({ token: token.value, apiUrl: ctx.settings.slackApiUrl }, { channel: r.channel, threadTs: r.thread_ts, text: resultText({ ...r, steps: await stepSummary(ctx, r.run_id) }, link), dedupeKey: `run-result:${r.run_id}` });
       await ctx.pool.query(`UPDATE slack_run_threads SET result_posted_at=now() WHERE run_id=$1`, [r.run_id]);
     } catch (e) {
       await audit(ctx, r.workspace_id, null, 'slack.run_result_failed', { run: r.run_id, error: (e as Error).message });

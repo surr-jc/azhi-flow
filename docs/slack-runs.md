@@ -44,7 +44,7 @@ because a mention has no private reply. Mentions by bots and resent events are i
 | What | The workflow slug must be on the allowlist. The newest **published** version runs, so a draft cannot be started from Slack. |
 | Start | The run starts through the same path as `POST /v1/runs`: plan blockers, budgets and role checks all apply. |
 | Thread | A message in the channel opens the thread. Approvals for this run are asked in it, with the usual buttons. |
-| Result | When the run ends, one message with the state, the duration and a link to mission control. |
+| Result | When the run ends, one message with the state, the duration, how many steps succeeded (and which failed) and a link to mission control. A run the Slack assistant starts after you press Confirm posts its result in that conversation's thread the same way. |
 
 Refusals (unlinked user, low role, not allowed, usage errors, blockers) are private replies and start nothing.
 Slack resends a command it thinks timed out; those retries are ignored so a run starts once.

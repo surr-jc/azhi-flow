@@ -137,11 +137,11 @@ export async function decideProposal(
   try {
     const row = (
       await ctx.pool.query(
-        `SELECT p.id, p.conversation_id, p.tool, p.args, p.title, c.workspace_id, c.owner_user_id, c.slack_user_id
+        `SELECT p.id, p.conversation_id, p.tool, p.args, p.title, c.workspace_id, c.owner_user_id, c.slack_user_id, c.channel, c.thread_ts
          FROM slack_assistant_proposals p JOIN slack_conversations c ON c.id = p.conversation_id WHERE p.id=$1`,
         [a.proposalId],
       )
-    ).rows[0] as { id: string; conversation_id: string; tool: string; args: Record<string, unknown>; title: string; workspace_id: string; owner_user_id: string; slack_user_id: string } | undefined;
+    ).rows[0] as { id: string; conversation_id: string; tool: string; args: Record<string, unknown>; title: string; workspace_id: string; owner_user_id: string; slack_user_id: string; channel: string; thread_ts: string } | undefined;
     if (!row) return void (await a.reply('This action is no longer available.'));
     const linked = await linkedSlackUser(ctx, row.workspace_id, a.slackUser);
     if (a.slackUser !== row.slack_user_id || !linked || linked.id !== row.owner_user_id) return void (await a.reply('Only the person who started this conversation can decide this action.'));
@@ -157,6 +157,15 @@ export async function decideProposal(
     try {
       const principal = { kind: 'user', workspaceId: row.workspace_id, userId: linked.id, role: linked.role } as const;
       const result = await runConfirmedAction(d, principal, row.tool, row.args, 'slack');
+      // A run the assistant started follows this conversation's thread, so its result lands where it was asked for.
+      const runId = row.tool === 'start_run' && typeof (result as { run_id?: unknown } | null)?.run_id === 'string' ? (result as { run_id: string }).run_id : undefined;
+      if (runId) {
+        await ctx.pool.query(
+          `INSERT INTO slack_run_threads(run_id, workspace_id, channel, thread_ts, requested_by, slack_user_id) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (run_id) DO NOTHING`,
+          [runId, row.workspace_id, row.channel, row.thread_ts, linked.id, a.slackUser],
+        );
+        await audit(ctx, row.workspace_id, linked.id, 'slack.run_started', { run: runId, slack_user: a.slackUser, via: 'assistant' });
+      }
       const shown = JSON.stringify(result) ?? 'null';
       await a.replace(`Confirmed: ${row.title}`, decidedCard(row.title, `:white_check_mark: Confirmed\n\`\`\`${escapeMrkdwn(clip(shown, 1500))}\`\`\``));
       await addNote(ctx, row.conversation_id, `(I confirmed "${row.title}". Result: ${shown})`);
