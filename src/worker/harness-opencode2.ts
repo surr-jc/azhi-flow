@@ -40,9 +40,9 @@ const AGENT = 'azhi-step';
 /** OpenCode 2's file-editing tools, allowed only for a write-mode workspace. */
 export const OPENCODE2_EDIT_TOOLS = ['edit', 'write'];
 /** Model calls a step may make (OpenCode 2 has no doom-loop guard of its own). Azhi enforces it, see `limitHit`. */
-const stepsFor = (maxToolCalls: number | undefined) => (maxToolCalls ?? 100) + MAX_REPAIRS + 2;
+export const stepsFor = (maxToolCalls: number | undefined) => (maxToolCalls ?? 100) + MAX_REPAIRS + 2;
 /** Model calls allowed after the limit, to submit the result. */
-const WRAP_UP_CALLS = 2;
+export const WRAP_UP_CALLS = 2;
 /**
  * OpenCode's own `steps` limit is kept out of reach: at the limit it disables tools and appends its instruction as an
  * assistant message, which Anthropic models reject (the conversation must end with a user message).

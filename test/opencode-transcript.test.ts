@@ -8,7 +8,7 @@ import { OpencodeTranscript } from '../src/worker/opencode-transcript.js';
  */
 type Ev = { type: string; properties: Record<string, unknown> };
 
-async function run(events: Ev[]) {
+async function run(events: Ev[], keep?: (t: OpencodeTranscript) => void) {
   const entries = new Map<string, TranscriptEntry>();
   const calls: unknown[][] = [];
   const client = {
@@ -24,6 +24,7 @@ async function run(events: Ev[]) {
   t.start();
   await new Promise((r) => setTimeout(r, 10));
   t.stop();
+  keep?.(t);
   return { entries, calls };
 }
 
@@ -32,6 +33,13 @@ const part = (text: string, extra: Record<string, unknown> = {}): Ev => ({ type:
 const delta = (d: string, sessionID = 's1'): Ev => ({ type: 'message.part.delta', properties: { sessionID, messageID: 'm1', partID: 'p1', field: 'text', delta: d } });
 
 describe('OpenCode transcript (v2 events)', () => {
+  it('counts each finished model call once, in the followed session only', async () => {
+    const step = (id: string, sessionID = 's1'): Ev => ({ type: 'message.part.updated', properties: { part: { id, sessionID, messageID: 'm1', type: 'step-finish', reason: 'tool-calls', tokens: { input: 1, output: 1 } } } });
+    let t: OpencodeTranscript | undefined;
+    await run([message(), step('f1'), step('f1'), step('f2'), step('f3', 's2'), part('hi')], (x) => (t = x));
+    expect(t!.calls).toBe(2);
+  });
+
   it('passes the abort signal as a request option, not a query parameter', async () => {
     const { calls } = await run([]);
     expect(calls[0]![0]).toBeUndefined();

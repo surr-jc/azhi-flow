@@ -20,7 +20,7 @@ import type { WorkerCapabilities } from './capabilities.js';
 import { dcpConfig, dcpNote, pathWithRipgrep, SEARCH_FIRST_GUIDANCE, tokenSavingOn, writeDcpWrapper } from './tools.js';
 import { runClaudeAgentSdk } from './harness-claude.js';
 import { runCodex } from './harness-codex.js';
-import { runOpencode2 } from './harness-opencode2.js';
+import { runOpencode2, stepsFor, WRAP_UP_CALLS } from './harness-opencode2.js';
 import { readProfileHarness, writeOpencodeSetup } from './opencode-setup.js';
 import { preparePackage, type ScriptWorkerOptions } from './script-activity.js';
 import { cloneWorkspace, collectChange, describeTestCommand, isolatedGitEnv, restoreTree, runWorkspaceTests, stageChange, type Checkout, type WorkspaceChange } from './workspace.js';
@@ -359,6 +359,11 @@ export function harnessActivities(o: ScriptWorkerOptions & { capabilities: Worke
         let testRuns = 0;
         let lastTest: WorkspaceChange['tests'] | undefined;
         const deadline = started + input.timeoutMs;
+        // Model calls are bounded as in OpenCode 2: the bridge counts only gateway tools, so a loop on OpenCode's own or
+        // MCP tools would otherwise run to the timeout. Past the limit the turn is aborted and the agent asked to submit.
+        let allowed = stepsFor(input.maxToolCalls);
+        let limitHit = false;
+        let stepLimitReached = false;
         for (;;) {
           if (ctx.cancellationSignal.aborted) throw new CancelledFailure('harness cancelled');
           // With a profile setup, the Azhi system prompt is the agent's prompt and the first turn may be the profile's
@@ -370,10 +375,14 @@ export function harnessActivities(o: ScriptWorkerOptions & { capabilities: Worke
             );
             if (added.error) throw ApplicationFailure.create({ type: ErrorClass.transient, message: `opencode input: ${describe(added.error)}` });
           }
-          // When the bridge stops the node (budget, repairs, repeated failures), end the turn now.
+          // When the bridge stops the node (budget, repairs, repeated failures) or the model-call limit is reached, end the turn now.
           const watch = setInterval(() => {
             try {
               if (readState().stopped) void client.session.abort({ sessionID: session.id }).catch(() => {});
+              else if (!limitHit && transcript!.calls >= allowed) {
+                limitHit = true;
+                void client.session.abort({ sessionID: session.id }).catch(() => {});
+              }
             } catch {
               /* state file mid-write */
             }
@@ -414,11 +423,24 @@ export function harnessActivities(o: ScriptWorkerOptions & { capabilities: Worke
                 continue;
               }
             }
-            const change = await collectChange(checkout, home, tree, { repo: ws.repo, ref: local?.record.branch ?? ws.ref, tests: lastTest ?? { status: 'not_run', command: '', exit_code: null, attempts: 0, output: '' } });
+            const change = await collectChange(checkout, home, tree, { repo: ws.repo, ref: local?.record.branch ?? ws.ref, tests: lastTest ?? { status: 'not_run', command: '', exit_code: null, attempts: 0, output: '' }, stepLimitReached });
             sink.put({ id: 'workspace-change', kind: 'note', text: `Change: ${change.stats.files} file(s), +${change.stats.additions} -${change.stats.deletions}${change.files.length ? `\n${change.files.map((f) => `${f.status} ${f.path}`).join('\n')}` : ''}`, at: Date.now() });
             return await finish(client, session.id, { output: { ...(state.output as Record<string, unknown>), workspace: change } }, state);
           }
           if (state.output !== undefined) return await finish(client, session.id, { output: state.output }, state);
+          // Checked before the turn's error: the limit's own abort ends the turn with an aborted-message error.
+          if (limitHit) {
+            // The first time, always ask for the result: calls already on their way when the turn was aborted can
+            // carry the count past the wrap-up allowance before the agent was ever told to stop.
+            if (stepLimitReached && transcript.calls >= allowed) {
+              return await finish(client, session.id, { error: { class: ErrorClass.contractViolation, message: `the agent used its ${allowed} model calls and did not call ${SUBMIT_TOOL}` } }, state);
+            }
+            limitHit = false;
+            stepLimitReached = true;
+            allowed = transcript.calls + WRAP_UP_CALLS;
+            text = `You have reached the maximum number of steps for this task. Do not start new work. Call ${MCP_NAME}_${SUBMIT_TOOL} now with your result so far, noting what is unfinished.`;
+            continue;
+          }
           if (err) {
             const message = describe(err);
             return await finish(client, session.id, { error: { class: /auth/i.test(message) ? ErrorClass.authorization : ErrorClass.transient, message: `opencode: ${message}` } }, state);

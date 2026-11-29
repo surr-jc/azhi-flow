@@ -146,6 +146,27 @@ describe.skipIf(!up)('OpenCode adapter conformance', () => {
     expect(calls[0]!.tools.sort()).toEqual(['azhi_ci_list-runs_1', 'azhi_submit_output', ...(dcpPlugin() ? ['compress'] : []), 'read'].sort());
   });
 
+  it('bounds model calls when the agent loops on a non-gateway tool, asks it to wrap up, then fails', async () => {
+    // The bridge counts only gateway tools, so a loop on OpenCode's own `read` is bounded by model calls:
+    // max_tool_calls (3) + 2 repairs + 2, then 2 wrap-up calls.
+    const harnessVersion = (await uploadDir(h.api, harnessPackage())).version.id;
+    script = [{ tool: 'read', input: { filePath: 'notes.txt' } }];
+    try {
+      const before = ours().length;
+      const { run_id } = await h.api.post<{ run_id: string }>('/v1/runs', { version: harnessVersion, inputs: {} });
+      const d = await waitForRun(h.api, run_id, 120_000);
+      expect(d.run.state).toBe('failed');
+      expect(d.run.error).toMatchObject({ class: 'contract_violation', message: expect.stringContaining('model calls and did not call submit_output') });
+      const calls = ours().slice(before);
+      // Calls may already be on their way when the limit aborts a turn, so the bound has some slack.
+      expect(calls.length).toBeGreaterThanOrEqual(9);
+      expect(calls.length).toBeLessThanOrEqual(15);
+      expect(calls.some((c) => JSON.stringify(c.messages).includes('You have reached the maximum number of steps'))).toBe(true);
+    } finally {
+      script = [];
+    }
+  });
+
   it.skipIf(!dcpPlugin())('lets DCP compress the conversation but keeps the gateway tool results', async () => {
     const harnessVersion = (await uploadDir(h.api, harnessPackage())).version.id;
     // Look the runs up, compress everything so far, then submit. DCP's message ids are m0001 (1.x) or @1@ (2.x).

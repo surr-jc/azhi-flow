@@ -19,6 +19,12 @@ export class OpencodeTranscript {
   /** Text deltas for parts not seen yet, by part id. */
   private pending = new Map<string, string>();
   private abort = new AbortController();
+  /** Model calls finished in the followed session: one step-finish part each (a part is updated more than once). */
+  private steps = new Set<string>();
+
+  get calls(): number {
+    return this.steps.size;
+  }
 
   constructor(
     private readonly client: Client,
@@ -89,6 +95,7 @@ export class OpencodeTranscript {
       if (!part.text) part = { ...part, text: early };
     }
     this.parts.set(part.id, part);
+    if (part.type === 'step-finish') this.steps.add(part.id);
     this.emit(part);
   }
 
