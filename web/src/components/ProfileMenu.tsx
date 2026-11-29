@@ -128,7 +128,7 @@ function QuotaUsage() {
  * is signed in, shortcuts to what needs them, the display preferences that used to sit loose in the bar,
  * and sign out. Escape or a click outside closes it, Tab out of it closes it, and focus returns to the button.
  */
-export function ProfileMenu({ me, approvals, avatarUrl }: { me?: Me; approvals: number; avatarUrl?: string | null }) {
+export function ProfileMenu({ me, approvals, avatarUrl, githubName }: { me?: Me; approvals: number; avatarUrl?: string | null; githubName?: string | null }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -163,9 +163,9 @@ export function ProfileMenu({ me, approvals, avatarUrl }: { me?: Me; approvals: 
 
   return (
     <div className="profile" ref={root} onBlur={(e) => { if (open && !root.current?.contains(e.relatedTarget as Node | null) && e.relatedTarget) setOpen(false); }}>
-      <button ref={button} type="button" className="profile-btn" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? panelId : undefined} aria-label={`Account${me?.role ? `, ${me.role}` : ''}${waiting ? `, ${waiting} waiting` : ''}`} onClick={() => setOpen((o) => !o)}>
+      <button ref={button} type="button" className="profile-btn" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? panelId : undefined} aria-label={`Account${githubName ? `, ${githubName}` : ''}${me?.role ? `, ${me.role}` : ''}${waiting ? `, ${waiting} waiting` : ''}`} onClick={() => setOpen((o) => !o)}>
         <Avatar id={me?.userId} src={avatarUrl} size={32} />
-        <span className="profile-role">{me?.role ? cap(me.role) : 'Account'}</span>
+        <span className="profile-role" title={githubName ?? undefined}>{githubName ?? (me?.role ? cap(me.role) : 'Account')}</span>
         <Icon name="chevron-down" size={14} className="profile-caret" />
         {waiting ? <span className="profile-dot" aria-hidden="true" /> : null}
       </button>
@@ -174,7 +174,7 @@ export function ProfileMenu({ me, approvals, avatarUrl }: { me?: Me; approvals: 
           <div className="profile-who">
             <Avatar id={me?.userId} src={avatarUrl} size={44} />
             <div className="profile-id">
-              <strong title={me?.userId}>{me?.userId ?? 'Signed in'}</strong>
+              <strong title={me?.userId}>{githubName ?? me?.userId ?? 'Signed in'}</strong>
               {me?.role ? <span className="badge">{cap(me.role)}</span> : null}
             </div>
           </div>

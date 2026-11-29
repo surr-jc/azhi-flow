@@ -24,7 +24,7 @@ describe('GitHub CLI profile endpoint', () => {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === 'https://api.github.com/user') {
         expect(init?.headers).toMatchObject({ authorization: `Bearer ${token}` });
-        return new Response(JSON.stringify({ login: 'octo-profile', avatar_url: 'https://avatars.githubusercontent.com/u/1?v=4' }), { headers: { 'x-oauth-scopes': 'repo, read:org' } });
+        return new Response(JSON.stringify({ login: 'octo-profile', name: 'Octo Profile', avatar_url: 'https://avatars.githubusercontent.com/u/1?v=4' }), { headers: { 'x-oauth-scopes': 'repo, read:org' } });
       }
       return fetch(input, init);
     });
@@ -33,7 +33,7 @@ describe('GitHub CLI profile endpoint', () => {
     const viewer = await h.api.post<{ token: string }>('/v1/users', { display_name: 'profile-viewer', role: 'viewer' });
     const viewerProfile = await new ApiClient(h.server.url, viewer.token).get<{ host: string; login: string | null; scopes: string[] }>('/v1/github/cli-login');
 
-    const expected = { host: 'github.com', login: 'octo-profile', avatar_url: 'https://avatars.githubusercontent.com/u/1?v=4', scopes: ['repo', 'read:org'] };
+    const expected = { host: 'github.com', login: 'octo-profile', name: 'Octo Profile', avatar_url: 'https://avatars.githubusercontent.com/u/1?v=4', scopes: ['repo', 'read:org'] };
     expect(profile).toEqual(expected);
     expect(viewerProfile).toEqual(expected);
     expect(JSON.stringify(profile)).not.toContain(token);

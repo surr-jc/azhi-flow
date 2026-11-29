@@ -97,7 +97,7 @@ code, .mono { font-family: var(--f-mono); font-size: calc(13px * var(--fs, 1)); 
 .profile { position: relative; }
 .profile-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 10px 4px 6px; border-radius: 999px; position: relative; }
 .profile-btn:hover { background: var(--idle-bg); }
-.profile-role { font-size: calc(13px * var(--fs, 1)); font-weight: 500; color: var(--muted); }
+.profile-role { font-size: calc(13px * var(--fs, 1)); font-weight: 500; color: var(--muted); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .profile-caret { color: var(--muted); transition: rotate var(--dur-150); }
 .profile-btn[aria-expanded='true'] .profile-caret { rotate: 180deg; }
 .profile-dot { position: absolute; top: 6px; left: 28px; width: 10px; height: 10px; border-radius: 50%; background: var(--attention); border: 2px solid var(--bg); }
