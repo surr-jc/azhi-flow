@@ -48,6 +48,7 @@ formatting, posting) run as ordinary code, and the LLM is called only where judg
 | A retried agent posts twice or writes twice | Tool gateway with an action ledger and effect classes; killing the process mid-Slack-post yields exactly one message (`azhi inspect` shows why) | Built |
 | Nobody can say what the agent was allowed to do before it ran | The run plan (`azhi plan`): each requirement marked native, bridged, unsupported or unverified; runs with blockers are refused before anything executes | Built |
 | Policies that look enforced but are not | Policy coverage labels each rule enforced, harness-enforced or unobservable, per executor | Built |
+| A green run that did not do the job (wrong data, a skipped write, a loop that stopped making progress) | Failure-mode coverage in `azhi plan` labels seven failure modes enforced, partial, unobservable or not applicable, each backed by a fault fixture and a control (docs/failure-modes.md) | Partly built (evidence checks and payload-bound approvals not yet proven) |
 | Prompt injection from untrusted data flowing into writes | Taint rule: an ungated write after an agent that read untrusted data fails to compile | Built |
 | "What did the model actually see?" | A context manifest per turn (items, sources, token counts, what is unobservable) | Built |
 | Surprise model bills | Usage per turn (input, output, cache read/write, reasoning tokens), cost from declared pricing or "unavailable" (never guessed), per-step `max_cost_usd`, daily/monthly spend limits with alerts | Built |

@@ -15,6 +15,7 @@ import type { AppContext } from '../server/context.js';
 import { evaluateWorkerTrust } from '../server/trust.js';
 import { resolveVersion, type VersionRow } from '../server/workflows.js';
 import type { PackageSignature } from '../security/signing.js';
+import { failureModeCoverage, type ModeCoverage } from './failure-modes.js';
 
 /**
  * The run plan (spec section 3): before anything executes, every requirement of every node is
@@ -64,6 +65,8 @@ export interface RunPlanReport {
   taint: TaintReport;
   missing_grants: Array<{ kind: 'secret' | 'dataset' | 'tool'; name: string; node: string; optional?: boolean }>;
   worker_trust: Array<{ worker: string; name: string; policy: unknown; accepted: boolean; reason?: string }>;
+  /** The seven ways an agent run fails while it looks green, and how far this workflow is covered (docs/failure-modes.md). */
+  failure_modes: ModeCoverage[];
   blockers: Blocker[];
 }
 
@@ -380,6 +383,7 @@ export async function buildRunPlan(ctx: AppContext, workspaceId: string, version
     taint: plan.taint,
     missing_grants: missing,
     worker_trust: trust.workers,
+    failure_modes: failureModeCoverage(plan),
     blockers: finalBlockers,
   };
 }

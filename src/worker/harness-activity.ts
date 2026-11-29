@@ -63,6 +63,8 @@ export interface HarnessInput {
   tools: BridgeTool[];
   outputSchema: Record<string, unknown>;
   maxToolCalls?: number;
+  /** Write tools the bridge requires a receipt from before it accepts the output. */
+  completesWith?: string[];
   timeoutMs: number;
   /** The agent profile, read from the verified package for its harness section. Absent in older histories. */
   profile?: string;
@@ -209,7 +211,7 @@ export function harnessActivities(o: ScriptWorkerOptions & { capabilities: Worke
                   AZHI_BRIDGE_TOOLS: JSON.stringify(input.tools),
                   AZHI_BRIDGE_OUTPUT_SCHEMA: JSON.stringify(input.outputSchema),
                   AZHI_BRIDGE_STATE: stateFile,
-                  ...(input.maxToolCalls !== undefined ? { AZHI_BRIDGE_MAX_TOOL_CALLS: String(input.maxToolCalls) } : {}),
+                  ...(input.maxToolCalls !== undefined ? { AZHI_BRIDGE_MAX_TOOL_CALLS: String(input.maxToolCalls) } : {}), ...(input.completesWith?.length ? { AZHI_BRIDGE_COMPLETES_WITH: JSON.stringify(input.completesWith) } : {}),
                 },
                 enabled: true,
               },

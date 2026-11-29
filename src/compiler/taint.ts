@@ -41,7 +41,30 @@ export interface DatasetInfo {
   trusted: boolean;
 }
 
-export function analyseTaint(nodes: PlanNode[], datasets: (ref: string) => DatasetInfo | undefined = () => undefined): { report: TaintReport; diagnostics: Diagnostic[] } {
+/**
+ * Run inputs a trigger copies from a webhook payload are data an outsider may have chosen. One is untrusted unless
+ * the workflow's `inputs` schema limits it to a number, a boolean or a fixed list of strings (`enum`).
+ */
+export function untrustedEventInputs(def: { trigger?: { events?: Array<{ inputs?: Record<string, string> }> }; inputs?: unknown }): Set<string> {
+  const props = ((def.inputs as { properties?: Record<string, { type?: unknown; enum?: unknown }> } | undefined)?.properties ?? {});
+  const out = new Set<string>();
+  for (const e of def.trigger?.events ?? []) {
+    for (const name of Object.keys(e.inputs ?? {})) {
+      const s = props[name];
+      const types = s ? (Array.isArray(s.type) ? s.type : [s.type]) : [];
+      const narrow = s && (Array.isArray(s.enum) || (types.length > 0 && types.every((t) => t === 'number' || t === 'integer' || t === 'boolean')));
+      if (!narrow) out.add(name);
+    }
+  }
+  return out;
+}
+
+export function analyseTaint(
+  nodes: PlanNode[],
+  datasets: (ref: string) => DatasetInfo | undefined = () => undefined,
+  /** Node ID -> the untrusted event-mapped run input it reads (see `untrustedEventInputs`). */
+  eventInputs: Map<string, string> = new Map(),
+): { report: TaintReport; diagnostics: Diagnostic[] } {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const children = new Map<string, string[]>(nodes.map((n) => [n.id, []]));
   for (const n of nodes) for (const d of n.dataDeps) children.get(d)?.push(n.id);
@@ -51,6 +74,7 @@ export function analyseTaint(nodes: PlanNode[], datasets: (ref: string) => Datas
   // Nodes are in topological order, so upstream facts are known when we reach a node.
   for (const n of nodes) {
     const upstream = n.dataDeps.find((d) => untrusted[d]);
+    const fromEvent = eventInputs.get(n.id);
     if (n.type === 'tool' && n.tool && !n.tool.outputTrusted) untrusted[n.id] = `output of ${n.tool.ref} is not marked trusted`;
     else if ((n.type === 'parallel' || n.type === 'loop') && (n.def as Partial<ParallelNode>).node?.type === 'tool' && n.tool && !n.tool.outputTrusted) untrusted[n.id] = `output of ${n.tool.ref} is not marked trusted`;
     // A child run may call untrusted tools and agents the parent cannot see into, so what comes back is untrusted.
@@ -64,6 +88,7 @@ export function analyseTaint(nodes: PlanNode[], datasets: (ref: string) => Datas
       const reason =
         (def.workspace && 'reads a cloned repository (its files are untrusted)') ||
         (upstream && `reads ${upstream}, whose ${untrusted[upstream]}`) ||
+        (fromEvent && `reads input ${fromEvent}, mapped from a trigger event`) ||
         n.agentTools?.find((t) => t.effect === 'read' && !t.outputTrusted)?.ref.replace(/^/, 'can call untrusted read tool ') ||
         def.datasets?.find((d) => datasets(d)?.trusted === false)?.replace(/^/, 'retrieves from untrusted dataset ') ||
         n.dataDeps.find((d) => tainted[d])?.replace(/^/, 'reads output of tainted agent ');
@@ -71,6 +96,8 @@ export function analyseTaint(nodes: PlanNode[], datasets: (ref: string) => Datas
         tainted[n.id] = reason;
         untrusted[n.id] = `output of tainted agent ${n.id}`;
       }
+    } else if (!untrusted[n.id] && fromEvent && n.type !== 'approval') {
+      untrusted[n.id] = `derived from input ${fromEvent}, mapped from a trigger event`;
     } else if (!untrusted[n.id] && upstream && n.type !== 'approval') {
       untrusted[n.id] = untrusted[upstream]!.startsWith('output of tainted agent') ? untrusted[upstream]! : `derived from ${upstream}`;
     }

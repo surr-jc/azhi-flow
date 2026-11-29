@@ -65,9 +65,9 @@ secret all answer `401` the same way, and nothing is recorded. After that every 
   definition names are copied into the inputs, strings are capped at 500 characters, and the workflow's
   `inputs` schema checks them like any other start. Pull request titles and bodies are not copied unless you
   map them; if you do, treat the input as untrusted in the workflow, as you would a ticket.
-- Taint analysis does not yet treat an event-mapped input as untrusted. A mapped value is data an outsider
-  may have chosen (a repository name, a number), so keep agents that read it behind the usual approvals for
-  writes.
+- An event-mapped input is a taint source unless the workflow's `inputs` schema limits it to a number, a
+  boolean or an `enum`. An agent that reads one is tainted, so every write it can reach needs an approval,
+  a CEL guard or a safe-for-tainted tool, or the workflow does not compile.
 - A run started by a trigger acts as the version's publisher, like a scheduled run. Nothing merges or closes
   because of a trigger; the workflow's own approvals still apply.
 - The signing secret is a workspace secret, never in a URL or in the definition.
@@ -77,4 +77,3 @@ secret all answer `401` the same way, and nothing is recorded. After that every 
 - A polling source for installations with no public URL.
 - A concurrency key, so a new push to a pull request replaces the run still working on the older one.
 - Sources other than GitHub and the generic signed webhook (GitLab, Jira, Slack events).
-- Event-mapped inputs as a taint source.

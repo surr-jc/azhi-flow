@@ -161,6 +161,7 @@ export const workflowSchema = {
         context: contextList,
         datasets: { type: 'array', items: { type: 'string' } },
         tools: { type: 'array', items: { type: 'string' } },
+        completes_with: { type: 'array', items: { type: 'string' }, minItems: 1, uniqueItems: true },
         output_schema: schemaRef,
         budget: {
           type: 'object',

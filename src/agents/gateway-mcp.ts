@@ -5,7 +5,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { canonicalJson, sha256 } from '../lib/hash.js';
 import { ApiClient } from '../worker/api-client.js';
-import { MAX_REPAIRS, MAX_REPEATED_FAILURES } from './limits.js';
+import { MAX_NO_PROGRESS, MAX_REPAIRS, MAX_REPEATED_FAILURES, missingReceipts } from './limits.js';
 import { SUBMIT_TOOL } from './providers.js';
 
 /**
@@ -29,9 +29,11 @@ export interface BridgeState {
   toolCalls: number;
   repairs: number;
   failures: Record<string, number>;
+  /** Successful calls by signature (tool, arguments and result): a repeat means no progress. */
+  repeats?: Record<string, number>;
   /** Set when the bridge stops the node: budget, repeated failures or repairs exhausted. */
   stopped?: { class: string; message: string };
-  calls: Array<{ tool: string; ok: boolean }>;
+  calls: Array<{ tool: string; ok: boolean; write?: boolean }>;
 }
 
 export async function runGatewayBridge(env: NodeJS.ProcessEnv = process.env) {
@@ -39,6 +41,7 @@ export async function runGatewayBridge(env: NodeJS.ProcessEnv = process.env) {
   const outputSchema = JSON.parse(env.AZHI_BRIDGE_OUTPUT_SCHEMA ?? '{"type":"object"}') as Record<string, unknown>;
   const stateFile = env.AZHI_BRIDGE_STATE!;
   const maxToolCalls = env.AZHI_BRIDGE_MAX_TOOL_CALLS ? Number(env.AZHI_BRIDGE_MAX_TOOL_CALLS) : undefined;
+  const completesWith = JSON.parse(env.AZHI_BRIDGE_COMPLETES_WITH ?? '[]') as string[];
   const api = new ApiClient(env.AZHI_URL!, env.AZHI_RUN_TOKEN!);
   const wrapped = outputSchema.type !== 'object';
   const submitSchema = wrapped ? { type: 'object', properties: { value: outputSchema }, required: ['value'] } : outputSchema;
@@ -76,6 +79,13 @@ export async function runGatewayBridge(env: NodeJS.ProcessEnv = process.env) {
         const fixed = salvageLeakedParameters(value);
         if (fixed && validate(fixed)) value = fixed;
       }
+      const missing = validate(value) ? missingReceipts(completesWith, s.calls.filter((c) => c.ok && c.write).map((c) => c.tool)) : [];
+      if (missing.length) {
+        s.repairs++;
+        if (s.repairs > MAX_REPAIRS) s.stopped = { class: 'contract_violation', message: `output submitted without a receipt from ${missing.join(', ')}` };
+        save(s);
+        return text(JSON.stringify({ error: 'contract_violation', message: `call ${missing.join(', ')} successfully before submitting your result` }), true);
+      }
       if (validate(value)) {
         s.output = value;
         save(s);
@@ -101,9 +111,13 @@ export async function runGatewayBridge(env: NodeJS.ProcessEnv = process.env) {
     }
     try {
       const r = await api.post<{ output: unknown }>('/v1/gateway/call', { tool: tool.ref, args });
-      s.calls.push({ tool: tool.ref, ok: true });
+      s.calls.push({ tool: tool.ref, ok: true, ...(completesWith.includes(tool.ref) ? { write: true } : {}) });
+      const result = JSON.stringify(r.output);
+      const sig = sha256(canonicalJson({ tool: tool.ref, args, result }));
+      s.repeats = { ...s.repeats, [sig]: (s.repeats?.[sig] ?? 0) + 1 };
+      if (s.repeats[sig]! > MAX_NO_PROGRESS) s.stopped = { class: 'budget_exceeded', message: `no progress: the agent repeated the same call to ${tool.ref} with the same result ${MAX_NO_PROGRESS + 1} times` };
       save(s);
-      return text(JSON.stringify(r.output));
+      return text(result, Boolean(s.stopped));
     } catch (err) {
       const body = (err as { body?: { error?: string; message?: string; details?: unknown } }).body;
       const message = JSON.stringify({ error: body?.error ?? 'transient', message: body?.message ?? (err as Error).message });

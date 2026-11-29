@@ -228,6 +228,7 @@ export async function azhiRun(input: RunInput): Promise<RunStatus> {
         tools: prep.tools,
         outputSchema: prep.outputSchema,
         maxToolCalls: def.budget?.max_tool_calls,
+        ...(def.completes_with ? { completesWith: def.completes_with } : {}),
         timeoutMs: node.timeoutMs,
         profile: def.profile,
         ...(workspace ? { workspace: { ...workspace, ...(prep.localFolder ? { local: prep.localFolder } : {}), ...(prep.continuation ? { continuation: { artifact: prep.continuation.artifact, baseSha: prep.continuation.baseSha } } : {}) } } : {}),
@@ -282,6 +283,7 @@ export async function azhiRun(input: RunInput): Promise<RunStatus> {
           tainted: plan.taint.tainted[node.id],
           budget: def.budget,
           mockWrites: input.mockWrites,
+          ...(def.completes_with ? { completesWith: def.completes_with } : {}),
           state,
         });
         if (!r.usageKnown && !status.flags.usage_incomplete) await setState(status.state, { flags: { ...status.flags, usage_incomplete: true }, event: 'run.usage_incomplete' });

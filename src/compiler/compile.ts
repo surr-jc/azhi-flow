@@ -23,7 +23,7 @@ import {
   type PlanNode,
 } from './plan.js';
 import { compatible, projectSchema, resolvePath, schemaOfLiteral, typesOf } from './schema-path.js';
-import { analyseTaint, type DatasetInfo } from './taint.js';
+import { analyseTaint, untrustedEventInputs, type DatasetInfo } from './taint.js';
 import { expandContexts, skipCauses, skipCoupling } from './contexts.js';
 import { expandLoops } from './loops.js';
 
@@ -257,6 +257,18 @@ export function compile(authored: WorkflowDefinition, opts: CompileOptions = {})
     }
     nodeRefs.set(n.id, refs);
   }
+  // Which steps read a run input a trigger maps from an event payload (refs and CEL alike); taint starts there.
+  const eventInputs = new Map<string, string>();
+  const fromEvents = untrustedEventInputs(def);
+  if (fromEvents.size) {
+    for (const n of def.nodes) {
+      const names = [...(nodeRefs.get(n.id) ?? []).filter((r) => r.segments[0] === 'inputs').map((r) => r.segments[1] ?? '')];
+      for (const [field, value] of Object.entries(nodeValues(n))) for (const site of collectExprs(value, field)) if (site.kind !== 'ref') names.push(...[...site.text.matchAll(/\binputs\.([A-Za-z_]\w*)/g)].map((m) => m[1]!));
+      for (const { text } of nodeCel(n)) names.push(...[...text.matchAll(/\binputs\.([A-Za-z_]\w*)/g)].map((m) => m[1]!));
+      const hit = names.find((x) => fromEvents.has(x));
+      if (hit) eventInputs.set(n.id, hit);
+    }
+  }
 
   // Topological order and cycle detection
   const order = topoSort(def.nodes.map((n) => n.id), deps);
@@ -449,6 +461,11 @@ export function compile(authored: WorkflowDefinition, opts: CompileOptions = {})
           if (opts.catalog && !spec) err('unknown_tool', `agent tool '${ref}' is not registered in this workspace`, n.id, 'tools');
           if (spec) agentTools.push({ ref, effect: spec.effect, outputTrusted: spec.output_trusted === true, safeForTainted: spec.safe_for_tainted === true, revision: spec.revision });
         }
+        for (const ref of n.completes_with ?? []) {
+          const t = agentTools.find((x) => x.ref === ref);
+          if (!(n.tools ?? []).includes(ref)) err('invalid_completes_with', `completes_with names '${ref}', which is not in this step's tools`, n.id, 'completes_with');
+          else if (t && t.effect === 'read') err('invalid_completes_with', `completes_with names '${ref}', a read tool: only a write has a receipt`, n.id, 'completes_with');
+        }
         agentToolsById.set(n.id, agentTools);
         break;
       }
@@ -594,7 +611,7 @@ export function compile(authored: WorkflowDefinition, opts: CompileOptions = {})
       for (const k of expansion.fromBundle.get(c) ?? []) for (const t of targetsOf(k.value)) if (!ownData.get(c)!.has(t)) set.add(t);
       bundleOnly.set(c, set);
     }
-    const without = analyseTaint(orderedNodes.map((p) => (bundleOnly.has(p.id) ? { ...p, dataDeps: p.dataDeps.filter((d) => !bundleOnly.get(p.id)!.has(d)) } : p)), opts.datasets).report;
+    const without = analyseTaint(orderedNodes.map((p) => (bundleOnly.has(p.id) ? { ...p, dataDeps: p.dataDeps.filter((d) => !bundleOnly.get(p.id)!.has(d)) } : p)), opts.datasets, eventInputs).report;
     for (const c of consumers) {
       if (!((taint.report.tainted[c] && !without.tainted[c]) || (taint.report.untrusted[c] && !without.untrusted[c]))) continue;
       const via = (expansion.fromBundle.get(c) ?? []).find((k) => [...targetsOf(k.value)].some((t) => bundleOnly.get(c)!.has(t) && taint.report.untrusted[t]));
@@ -620,7 +637,7 @@ export function compile(authored: WorkflowDefinition, opts: CompileOptions = {})
   }
 
   const orderedNodes = order.order.map((id) => planNodes.get(id)!);
-  const taint = analyseTaint(orderedNodes, opts.datasets);
+  const taint = analyseTaint(orderedNodes, opts.datasets, eventInputs);
   diags.push(...taint.diagnostics);
   if (expansion.parts.size) diags.push(...contextCoupling());
   for (const n of def.nodes) {

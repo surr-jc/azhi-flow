@@ -28,6 +28,7 @@ function stripAnsi(s: string) {
 
 const MARK_COLOUR = { native: green, bridged: yellow, unverified: yellow, unsupported: red } as const;
 const ENFORCEMENT_COLOUR = { enforced: green, harness: yellow, unobservable: red } as const;
+const MODE_COLOUR = { enforced: green, partial: yellow, unobservable: red, not_applicable: dim } as const;
 
 export function printPlan(p: RunPlanReport) {
   console.log(`${bold(`${p.workflow}@${p.version}`)} ${dim(p.package_hash.slice(0, 19))}`);
@@ -40,6 +41,10 @@ export function printPlan(p: RunPlanReport) {
   if (p.taint.paths.length) {
     console.log(`\n${bold('taint paths')}`);
     for (const t of p.taint.paths) console.log(`  ${t.gate ? green('gated') : red('ungated')} ${t.path.join(' → ')}${t.tool ? ` via ${t.tool}` : ''} ${dim(t.gate ? `by ${t.gate}` : '')}`);
+  }
+  if (p.failure_modes?.length) {
+    console.log(`\n${bold('failure modes')}`);
+    for (const m of p.failure_modes) console.log(`  ${MODE_COLOUR[m.status](m.status.padEnd(14))} ${m.name} ${dim(m.detail)}`);
   }
   if (p.missing_grants.length) {
     console.log(`\n${bold('missing grants')}`);

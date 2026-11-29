@@ -67,6 +67,8 @@ export interface AgentNode extends NodeCommon {
   tools?: string[];
   output_schema: string | JsonSchema;
   budget?: { max_output_tokens?: number; max_tool_calls?: number; max_cost_usd?: number };
+  /** Write tools (from `tools`) the step must get a receipt from before its output is accepted: no "done" without the write. */
+  completes_with?: string[];
   /** Cap on the bytes of input that reach the model: fail (default) or withhold the largest fields. */
   context_budget?: { max_item_bytes?: number; max_input_bytes?: number; on_exceed?: 'fail' | 'withhold' };
   requires?: { enforced_restrictions?: boolean };

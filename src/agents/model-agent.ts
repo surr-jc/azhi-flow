@@ -17,7 +17,7 @@ import { WORKSPACE_CHANGE_SCHEMA } from '../compiler/plan.js';
 import { CLAUDE_PLAN_ONLY_SDK, EXECUTORS, isClaudePlanToken } from '../executors/capabilities.js';
 import { citationIds } from '../runtime/report.js';
 import { applyContextBudget, type Withheld } from './context-budget.js';
-import { MAX_REPAIRS, MAX_REPEATED_FAILURES } from './limits.js';
+import { MAX_NO_PROGRESS, MAX_REPAIRS, MAX_REPEATED_FAILURES, missingReceipts } from './limits.js';
 import { redactor, writeTranscript, type TranscriptEntry } from './transcript.js';
 import { applyModelDefaults, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_MAX_TURNS, parseProfile, type AgentProfile, type ModelDefaults } from './profile.js';
 import { OPENAI_PRICING_REVISION, openaiCost, openaiRate } from './openai-pricing.js';
@@ -95,6 +95,10 @@ export interface AgentState {
   cost: number | null;
   repairs: number;
   failures: Record<string, number>;
+  /** Successful calls by signature (tool, arguments and result): a repeat means the call made no progress. */
+  repeats?: Record<string, number>;
+  /** Write tools that returned a receipt (or a mock one in a test run), for `completes_with`. */
+  written?: string[];
   /** Input fields a context_budget withheld (hash and size only; the content is not stored again). */
   withheld?: Withheld[];
 }
@@ -132,6 +136,8 @@ export interface AgentTurnInput {
   budget?: { max_output_tokens?: number; max_tool_calls?: number; max_cost_usd?: number };
   /** Test runs: write tools return a mock receipt instead of executing. */
   mockWrites?: boolean;
+  /** Write tools the node must have a receipt from before its output is accepted. */
+  completesWith?: string[];
   state: AgentState;
 }
 
@@ -337,6 +343,8 @@ export async function agentTurn(ctx: AppContext, i: AgentTurnInput, opts: { fenc
     outputTokens: i.state.outputTokens === null || res.usage.output_tokens === null ? null : i.state.outputTokens + res.usage.output_tokens,
     cost: i.state.cost === null || cost === null ? null : i.state.cost + cost,
     failures: { ...i.state.failures },
+    repeats: { ...i.state.repeats },
+    written: [...(i.state.written ?? [])],
   };
   if (i.budget?.max_output_tokens !== undefined && state.outputTokens !== null && state.outputTokens > i.budget.max_output_tokens) {
     throw new AzhiError(ErrorClass.budgetExceeded, `output tokens ${state.outputTokens} exceed the budget of ${i.budget.max_output_tokens}`);
@@ -371,6 +379,16 @@ export async function agentTurn(ctx: AppContext, i: AgentTurnInput, opts: { fenc
         const feedback = JSON.stringify({ error: 'contract_violation', message: `cite only the excerpt ids you were given; unknown: ${unknownCitations.join(', ')}` });
         results.push({ type: 'tool_result', tool_use_id: call.id, content: feedback, is_error: true });
         t.items.push(item('repair', 'platform', `output cited unknown excerpts (repair ${state.repairs} of ${MAX_REPAIRS})`, feedback, store));
+        continue;
+      }
+      const missing = validate(value) ? missingReceipts(i.completesWith, state.written) : [];
+      if (missing.length) {
+        // The node may only report done once the write it exists for has a receipt (mode 6 in docs/failure-modes.md).
+        state.repairs++;
+        if (state.repairs > MAX_REPAIRS) throw new AzhiError(ErrorClass.contractViolation, `output submitted without a receipt from ${missing.join(', ')}`);
+        const feedback = JSON.stringify({ error: 'contract_violation', message: `call ${missing.join(', ')} successfully before submitting your result` });
+        results.push({ type: 'tool_result', tool_use_id: call.id, content: feedback, is_error: true });
+        t.items.push(item('repair', 'platform', `output submitted without a receipt (repair ${state.repairs} of ${MAX_REPAIRS})`, feedback, store));
         continue;
       }
       if (validate(value)) {
@@ -410,6 +428,7 @@ export async function agentTurn(ctx: AppContext, i: AgentTurnInput, opts: { fenc
       ]);
     } else if (i.mockWrites && tool.effect !== 'read') {
       content = JSON.stringify({ mocked: true, tool: ref, args: call.input });
+      if (!state.written!.includes(ref)) state.written!.push(ref);
     } else {
       try {
         const r = await callTool(ctx, {
@@ -424,6 +443,7 @@ export async function agentTurn(ctx: AppContext, i: AgentTurnInput, opts: { fenc
           ordinal: turn * 100 + n,
         });
         content = contextSafe(r.output, r.observation.artifact);
+        if (tool.effect !== 'read' && !state.written!.includes(ref)) state.written!.push(ref);
       } catch (err) {
         if (!(err instanceof AzhiError)) throw err;
         if (err.errorClass === ErrorClass.transient) throw err;
@@ -436,6 +456,13 @@ export async function agentTurn(ctx: AppContext, i: AgentTurnInput, opts: { fenc
       state.failures[signature] = (state.failures[signature] ?? 0) + 1;
       if (state.failures[signature]! > MAX_REPEATED_FAILURES) {
         throw new AzhiError(ErrorClass.contractViolation, `the agent repeated a failing call to ${ref ?? call.name} after ${MAX_REPEATED_FAILURES} correction attempts: ${content}`);
+      }
+    } else {
+      // The same call with the same result changes nothing: stop a loop that has stopped making progress.
+      const signature = sha256(canonicalJson({ tool: call.name, args: call.input, result: content }));
+      state.repeats![signature] = (state.repeats![signature] ?? 0) + 1;
+      if (state.repeats![signature]! > MAX_NO_PROGRESS) {
+        throw new AzhiError(ErrorClass.budgetExceeded, `no progress: the agent repeated the same call to ${ref ?? call.name} with the same result ${MAX_NO_PROGRESS + 1} times`, { reason: 'no_progress' });
       }
     }
     results.push({ type: 'tool_result', tool_use_id: call.id, content, ...(isError ? { is_error: true } : {}) });

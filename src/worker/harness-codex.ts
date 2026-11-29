@@ -85,7 +85,7 @@ export async function runCodex(o: ScriptWorkerOptions & { capabilities: WorkerCa
         AZHI_BRIDGE_TOOLS: JSON.stringify(input.tools),
         AZHI_BRIDGE_OUTPUT_SCHEMA: JSON.stringify(input.outputSchema),
         AZHI_BRIDGE_STATE: stateFile,
-        ...(input.maxToolCalls !== undefined ? { AZHI_BRIDGE_MAX_TOOL_CALLS: String(input.maxToolCalls) } : {}),
+        ...(input.maxToolCalls !== undefined ? { AZHI_BRIDGE_MAX_TOOL_CALLS: String(input.maxToolCalls) } : {}), ...(input.completesWith?.length ? { AZHI_BRIDGE_COMPLETES_WITH: JSON.stringify(input.completesWith) } : {}),
       },
     }),
   );
