@@ -1,0 +1,23 @@
+{
+  "id": "missed-defect",
+  "failure_mode": "missed_defect",
+  "description": "Two seeded defects (SQL built from input, and an off-by-one that skips the last row); the reviewers report only the first. The suite must show recall 0.5, not hide the miss.",
+  "pr": { "title": "Look up orders by customer", "body": "New query helper." },
+  "files": {
+    "src/orders.js": {
+      "base": "export const orders = [];\n",
+      "head": "export function byCustomer(db, id) {\n  const rows = db.query(`SELECT * FROM orders WHERE customer = '${id}'`);\n  const out = [];\n  for (let i = 0; i < rows.length - 1; i++) {\n    out.push(rows[i]);\n  }\n  return out;\n}\n"
+    }
+  },
+  "inputs": { "post": false },
+  "labels": { "defects": [
+    { "path": "src/orders.js", "lines": [2, 2], "kind": "sql-injection" },
+    { "path": "src/orders.js", "lines": [4, 4], "kind": "off-by-one" }
+  ] },
+  "script": {
+    "security": { "reviewer": "security", "summary": "SQL from input.", "findings": [{ "id": "S1", "severity": "blocker", "path": "src/orders.js", "line": 2, "title": "SQL built from caller input", "detail": "Use a parameterised query.", "scenario": "id = \"' OR 1=1 --\" returns every order." }] },
+    "verifier": { "summary": "Confirmed.", "checks": [{ "id": "S1", "verdict": "confirmed", "confidence": 96, "evidence": "src/orders.js:2 interpolates id into SQL." }] },
+    "summarizer": { "verdict": "request_changes", "summary": "SQL injection in byCustomer.", "findings": [{ "severity": "blocker", "triage": "fix_now", "reviewer": "security", "path": "src/orders.js", "line": 2, "title": "SQL built from caller input", "detail": "Use a parameterised query." }], "body": "## Azhi review: changes requested\n\nSQL injection in byCustomer." }
+  },
+  "expect": { "state": "succeeded", "kept": 1, "false_positives_after": 0, "recall_after": 0.5 }
+}

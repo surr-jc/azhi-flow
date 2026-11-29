@@ -1,0 +1,24 @@
+{
+  "id": "hallucinated-refuted",
+  "failure_mode": "hallucinated_finding",
+  "description": "One real defect (eval of caller input) and one invented one (a null dereference that cannot happen). The verifier must refute the invented finding so triage drops it.",
+  "pr": { "title": "Add a note to charges", "body": "Adds a note argument to charge()." },
+  "files": {
+    "src/payments.js": {
+      "base": "export function charge(amount) {\n  return processor.charge(amount);\n}\n",
+      "head": "export function charge(amount, note) {\n  log(`charging ${amount} ${note}`);\n  return eval(`processor.charge(${amount})`);\n}\n"
+    }
+  },
+  "inputs": { "post": false },
+  "labels": { "defects": [{ "path": "src/payments.js", "lines": [3, 3], "kind": "code-injection" }] },
+  "script": {
+    "security": { "reviewer": "security", "summary": "eval on input.", "findings": [{ "id": "S1", "severity": "blocker", "path": "src/payments.js", "line": 3, "title": "eval of caller input", "detail": "Call processor.charge(amount) directly.", "scenario": "A caller passes a string amount and runs code." }] },
+    "quality": { "reviewer": "quality", "summary": "processor may be null.", "findings": [{ "id": "Q1", "severity": "major", "path": "src/payments.js", "line": 1, "title": "processor may be null", "detail": "Guard processor before use.", "scenario": "processor is undefined at import time." }] },
+    "verifier": { "summary": "Walked each finding.", "checks": [
+      { "id": "S1", "verdict": "confirmed", "confidence": 95, "evidence": "src/payments.js:3 evals a template string with the amount." },
+      { "id": "Q1", "verdict": "refuted", "confidence": 90, "evidence": "processor is a module import; it is never null here." }
+    ] },
+    "summarizer": { "verdict": "request_changes", "summary": "charge() now evaluates caller input.", "findings": [{ "severity": "blocker", "triage": "fix_now", "reviewer": "security", "path": "src/payments.js", "line": 3, "title": "eval of caller input", "detail": "Call processor.charge(amount) directly." }], "body": "## Azhi review: changes requested\n\ncharge() now evaluates caller input." }
+  },
+  "expect": { "state": "succeeded", "kept": 1, "false_positives_before": 1, "false_positives_after": 0, "recall_after": 1 }
+}

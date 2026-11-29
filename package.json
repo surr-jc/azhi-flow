@@ -40,6 +40,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "compare": "tsx bench/compare.ts",
+    "eval": "tsx bench/eval.ts",
     "demo": "tsx demo/demo.ts",
     "build:web": "vite build --config web/vite.config.ts",
     "dev:web": "vite --config web/vite.config.ts",

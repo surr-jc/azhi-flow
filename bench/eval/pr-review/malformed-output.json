@@ -1,0 +1,18 @@
+{
+  "id": "malformed-output",
+  "failure_mode": "malformed_output",
+  "description": "The correctness reviewer keeps returning output that does not match schemas/findings.json. The run must fail as a contract violation instead of passing bad data on.",
+  "pr": { "title": "Tidy logging", "body": "Small cleanup." },
+  "files": {
+    "src/log.js": {
+      "base": "export const log = console.log;\n",
+      "head": "export const log = (...a) => console.log('[app]', ...a);\n"
+    }
+  },
+  "inputs": { "post": false },
+  "labels": { "defects": [] },
+  "script": {
+    "correctness": { "steps": [{ "tool": "submit_output", "input": { "reviewer": "correctness", "findings": "none" } }] }
+  },
+  "expect": { "state": "failed", "error_class": "contract_violation" }
+}

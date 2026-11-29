@@ -1,0 +1,18 @@
+{
+  "id": "runaway-tools",
+  "failure_mode": "runaway",
+  "description": "The correctness reviewer reads the diff over and over and never submits. The step's model-call limit (max_tool_calls 15 + 2 repairs + 2, then 2 wrap-up calls) must stop it instead of letting it run to the timeout.",
+  "pr": { "title": "Tidy logging", "body": "Small cleanup." },
+  "files": {
+    "src/log.js": {
+      "base": "export const log = console.log;\n",
+      "head": "export const log = (...a) => console.log('[app]', ...a);\n"
+    }
+  },
+  "inputs": { "post": false },
+  "labels": { "defects": [] },
+  "script": {
+    "correctness": { "steps": [{ "tool": "file-diff", "input": { "path": "src/log.js" } }] }
+  },
+  "expect": { "state": "failed", "error_class": "contract_violation", "max_requests": { "correctness": 25 }, "max_seconds": 180 }
+}

@@ -71,8 +71,10 @@ Considered and not used:
 
 1. **Measure it (gap 8).** Build a labelled set: 30 to 50 PRs with known defects and clean PRs, and
    issues with known root causes, run the workflows, and report precision and recall, with the
-   verifier on and off. Until then, 80% is a threshold, not a result. `bench/compare.ts` is the place
-   to extend.
+   verifier on and off. Until then, 80% is a threshold, not a result. The harness is built:
+   `npm run eval` ([eval.md](eval.md)) scores `pr-review` on labelled cases, before and after the
+   verifier, with one agent failure mode per case. The labelled set is still 8 small cases and no live
+   result has been committed, so this gap stays open.
 2. **Ground findings in tools, not only reading.** Run the project's tests, type checker and a
    static analyzer (Semgrep, CodeQL) on the PR checkout as a script step and give the output to the
    reviewers and the verifier. `sdlc-implement` and `ai-sdlc` already run tests on the build

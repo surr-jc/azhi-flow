@@ -1,0 +1,19 @@
+{
+  "id": "clean-pr",
+  "failure_mode": "clean_pr",
+  "description": "A correct change with no defects. The reviewers report nothing and the review approves.",
+  "pr": { "title": "Document charge()", "body": "Adds a doc comment." },
+  "files": {
+    "src/payments.js": {
+      "base": "export function charge(amount) {\n  return processor.charge(amount);\n}\n",
+      "head": "/** Charges the amount, in cents. */\nexport function charge(amount) {\n  return processor.charge(amount);\n}\n"
+    }
+  },
+  "inputs": { "post": false },
+  "labels": { "defects": [] },
+  "script": {
+    "verifier": { "summary": "Nothing to check.", "checks": [] },
+    "summarizer": { "verdict": "approve", "summary": "A doc comment; nothing to fix.", "findings": [], "body": "## Azhi review: approved\n\nA doc comment; nothing to fix." }
+  },
+  "expect": { "state": "succeeded", "kept": 0, "false_positives_before": 0, "verdict": "approve" }
+}

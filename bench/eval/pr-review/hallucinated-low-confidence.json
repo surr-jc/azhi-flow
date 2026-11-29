@@ -1,0 +1,20 @@
+{
+  "id": "hallucinated-low-confidence",
+  "failure_mode": "hallucinated_finding",
+  "description": "The verifier confirms an invented finding, but only at 60 out of 100. Triage must drop it because it is under the min_confidence bar (80).",
+  "pr": { "title": "Rename total to sum", "body": "Pure rename." },
+  "files": {
+    "src/cart.js": {
+      "base": "export function total(items) {\n  return items.reduce((n, i) => n + i.price, 0);\n}\n",
+      "head": "export function sum(items) {\n  return items.reduce((n, i) => n + i.price, 0);\n}\n"
+    }
+  },
+  "inputs": { "post": false },
+  "labels": { "defects": [] },
+  "script": {
+    "correctness": { "reviewer": "correctness", "summary": "Possible float rounding.", "findings": [{ "id": "C1", "severity": "major", "path": "src/cart.js", "line": 2, "title": "Prices summed as floats", "detail": "Use integer cents.", "scenario": "0.1 + 0.2 gives 0.30000000000000004." }] },
+    "verifier": { "summary": "Unchanged by this PR.", "checks": [{ "id": "C1", "verdict": "confirmed", "confidence": 60, "evidence": "The reduce existed before this change; the rename did not introduce it." }] },
+    "summarizer": { "verdict": "approve", "summary": "A rename with nothing to fix.", "findings": [], "body": "## Azhi review: approved\n\nA rename with nothing to fix." }
+  },
+  "expect": { "state": "succeeded", "kept": 0, "false_positives_before": 1, "false_positives_after": 0, "verdict": "approve" }
+}
