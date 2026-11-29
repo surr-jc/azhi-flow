@@ -80,9 +80,21 @@ export interface ApiOptions {
 interface GithubCliLogin {
   host: string;
   login: string | null;
+  /** GitHub's profile picture; null when GitHub gives none on its avatar host (the UI's CSP allows only that host). */
+  avatar_url: string | null;
   scopes: string[];
   warning?: string;
 }
+
+const AVATAR_ORIGIN = 'https://avatars.githubusercontent.com';
+const avatarUrl = (v: unknown): string | null => {
+  if (typeof v !== 'string') return null;
+  try {
+    return new URL(v).origin === AVATAR_ORIGIN ? v : null;
+  } catch {
+    return null;
+  }
+};
 
 /** Reads the current CLI identity without exposing its token or changing stored secrets. */
 async function githubCliLogin(host: string): Promise<GithubCliLogin> {
@@ -94,12 +106,13 @@ async function githubCliLogin(host: string): Promise<GithubCliLogin> {
     throw new AzhiError(ErrorClass.transient, `The server could not reach ${new URL(api).host} (${why}). Check that the computer the server runs on is online and can resolve that name (VPN, proxy or DNS), then try again.`);
   });
   if (!res.ok) throw new AzhiError(ErrorClass.authorization, `GitHub does not accept the GitHub CLI's token for ${host} (HTTP ${res.status}). Run on this machine: gh auth login`);
-  const who = (await res.json().catch(() => ({}))) as { login?: string };
+  const who = (await res.json().catch(() => ({}))) as { login?: string; avatar_url?: unknown };
   const header = res.headers.get('x-oauth-scopes');
   const scopes = header === null ? [] : header.split(',').map((x) => x.trim()).filter(Boolean);
   return {
     host,
     login: who.login ?? null,
+    avatar_url: avatarUrl(who.avatar_url),
     scopes,
     warning: scopes.length && !scopes.includes('repo') ? 'This sign-in lacks the "repo" scope, so private repositories and pushes will fail. Run: gh auth refresh -s repo' : undefined,
   };

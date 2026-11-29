@@ -16,7 +16,7 @@ const ICONS = ['favicon.ico', 'favicon.svg', 'apple-touch-icon.png'];
 // Build output names only (name-hash.ext): no slashes or dots that could leave the folder.
 const ASSET_NAME = /^[A-Za-z0-9_-]+\.(js|css|svg|woff2|png)$/;
 const SECURITY_HEADERS = {
-  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: https://avatars.githubusercontent.com; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'referrer-policy': 'no-referrer',
   'x-content-type-options': 'nosniff',
 };

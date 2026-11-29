@@ -102,6 +102,7 @@ code, .mono { font-family: var(--f-mono); font-size: calc(13px * var(--fs, 1)); 
 .profile-btn[aria-expanded='true'] .profile-caret { rotate: 180deg; }
 .profile-dot { position: absolute; top: 6px; left: 28px; width: 10px; height: 10px; border-radius: 50%; background: var(--attention); border: 2px solid var(--bg); }
 .avatar { display: inline-grid; place-items: center; flex: none; border-radius: 50%; background: var(--accent-bg); color: var(--accent); font-weight: 600; letter-spacing: 0.02em; }
+img.avatar { object-fit: cover; }
 .profile-panel { position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; width: min(320px, calc(100vw - 24px)); padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: 0 12px 32px -8px rgba(19, 33, 59, 0.22); }
 .profile-who { display: flex; align-items: center; gap: 12px; padding: 8px; }
 .profile-id { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
