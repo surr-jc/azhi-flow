@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { LogoTraceLoader } from './components/LogoTraceLoader';
-import { Popup } from './components/Popup';
-import type { JsonSchema } from './api';
-import { Link } from './router';
+import { LogoTraceLoader } from './components/LogoTraceLoader.js';
+import { Popup } from './components/Popup.js';
+import type { JsonSchema } from './api.js';
+import { Link } from './router.js';
 
 export const when = (t: string | null | undefined) => (t ? new Date(t).toLocaleString() : '—');
 export const num = (n: number | null | undefined) => (n === null || n === undefined ? 'unknown' : Number(n).toLocaleString());
@@ -151,9 +151,10 @@ export function formValues(schema: JsonSchema | null | undefined, raw: Record<st
   for (const [name, prop] of Object.entries(schema?.properties ?? {})) {
     const v = raw[name];
     const t = typeOf(prop);
-    // An untouched checkbox shows unchecked, so a required yes/no field left alone means no.
-    if (v === undefined && t === 'boolean' && schema?.required?.includes(name)) {
-      out[name] = false;
+    // What an untouched checkbox shows is what is sent: its default, or no for a required one.
+    if (v === undefined && t === 'boolean') {
+      if (typeof prop.default === 'boolean') out[name] = prop.default;
+      else if (schema?.required?.includes(name)) out[name] = false;
       continue;
     }
     if (v === undefined || v === '') continue;
@@ -199,7 +200,7 @@ export function SchemaFields({ schema, values, onChange, idPrefix = 'f' }: { sch
             </select>
           );
         } else if (t === 'boolean') {
-          input = <input id={id} type="checkbox" checked={Boolean(values[name])} onChange={(e) => set(name, e.target.checked)} />;
+          input = <input id={id} type="checkbox" checked={Boolean(values[name] ?? p.default === true)} onChange={(e) => set(name, e.target.checked)} />;
         } else if (t === 'object' || (t === 'array' && typeOf(p.items ?? {}) !== 'string')) {
           input = <textarea id={id} rows={3} className="mono" placeholder="JSON" value={String(values[name] ?? '')} onChange={(e) => set(name, e.target.value)} />;
         } else {

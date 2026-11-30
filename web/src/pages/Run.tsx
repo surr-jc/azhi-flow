@@ -132,7 +132,7 @@ export function RunPage({ id }: { id: string }) {
             <>
               {open && r.state !== 'cancelling' ? <button className="danger" disabled={cancel.isPending} onClick={async () => (await ask({ title: `Cancel run ${r.id}?`, text: 'Steps that have not started will not run.', confirm: 'Cancel run' })) && cancel.mutate()}>Cancel run</button> : null}
               {!open && !d.run.test && ['failed', 'cancelled', 'expired'].includes(r.state) ? <button className="primary" onClick={() => setResuming(true)} title="Start a new run that keeps every step that already succeeded and runs the rest, on this version or a fixed one">Resume</button> : null}
-              {!open && !d.run.snapshot?.test_node ? <button disabled={rerun.isPending} onClick={() => rerun.mutate()} title="Start a new run of the same version with the same inputs">Run again</button> : null}
+              {!open && !d.run.snapshot?.test_node ? <button disabled={rerun.isPending} onClick={async () => (await ask({ title: `Run ${r.workflow} v${r.workflow_version} again?`, text: r.test ? 'Starts a new test run of this version with the same inputs.' : 'Starts a new run of this version with the same inputs. It can use model credits and make its changes again, such as posting or pushing.', confirm: r.test ? 'Start test run' : 'Start run' })) && rerun.mutate()} title="Start a new run of the same version with the same inputs">Run again</button> : null}
             </>
             ) : null}
           </>
