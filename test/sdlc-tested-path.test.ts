@@ -34,7 +34,7 @@ function walk(dir: string) {
   return ran;
 }
 
-describe.each(['ai-sdlc-v2', 'sdlc-universal'])('%s on a repository whose tests pass', (example) => {
+describe.each(['ai-sdlc-v2', 'sdlc-universal', 'sdlc-lean'])('%s on a repository whose tests pass', (example) => {
   it('builds, reviews and reaches the release', () => {
     const ran = walk(`examples/${example}`);
     for (const id of ['plan', 'design_review', 'build', 'change_1', 'lite_review_1', 'finalize', 'release_approval', 'push_branch', 'open_pr']) {
