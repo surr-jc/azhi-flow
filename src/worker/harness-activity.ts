@@ -27,6 +27,7 @@ import { cloneWorkspace, collectChange, describeTestCommand, isolatedGitEnv, res
 import { resolveWorkspace, type HarnessWorkspace } from './continuation.js';
 import { openLocalWorkspace, type OpenLocalWorkspace } from './worktree.js';
 import { OpencodeTranscript } from './opencode-transcript.js';
+import { opencodeFetch, turnLimit } from './opencode-http.js';
 import { TranscriptSink } from './transcript.js';
 
 /**
@@ -330,6 +331,7 @@ export function harnessActivities(o: ScriptWorkerOptions & { capabilities: Worke
         const url = await serverUrl(proc, 30_000);
         const client = createOpencodeClient({
           baseUrl: url,
+          fetch: opencodeFetch,
           directory: project,
           headers: { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` },
         });
@@ -391,11 +393,17 @@ export function harnessActivities(o: ScriptWorkerOptions & { capabilities: Worke
               /* state file mid-write */
             }
           }, 300);
+          // This request is answered when the turn ends, however long the model takes. The step's deadline and
+          // cancellation bound it: the session is aborted, and the request dropped if that does not end it.
+          const limit = turnLimit({ deadline, cancel: ctx.cancellationSignal, interrupt: () => void client.session.abort({ sessionID: session.id }).catch(() => {}) });
           const r = await step('prompt', () =>
             setup?.command && turns === 0
-              ? client.session.command({ sessionID: session.id, command: setup.command, arguments: '', agent: setup.agent, model: `${providerID}/${input.model}` })
-              : client.session.prompt({ sessionID: session.id, model: { providerID, modelID: input.model }, ...(setup ? { agent: setup.agent } : { system }), parts: [{ type: 'text', text }] }),
-          ).finally(() => clearInterval(watch));
+              ? client.session.command({ sessionID: session.id, command: setup.command, arguments: '', agent: setup.agent, model: `${providerID}/${input.model}` }, { signal: limit.signal })
+              : client.session.prompt({ sessionID: session.id, model: { providerID, modelID: input.model }, ...(setup ? { agent: setup.agent } : { system }), parts: [{ type: 'text', text }] }, { signal: limit.signal }),
+          ).finally(() => {
+            clearInterval(watch);
+            limit.done();
+          });
           turns++;
           if (ctx.cancellationSignal.aborted) throw new CancelledFailure('harness cancelled; opencode session aborted');
           const err = r.error ?? r.data?.info.error;

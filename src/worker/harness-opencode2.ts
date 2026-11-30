@@ -18,6 +18,7 @@ import { ApiClient } from './api-client.js';
 import type { WorkerCapabilities } from './capabilities.js';
 import { copilotAuth, MCP_CONNECT_MS, serverUrl, stopProcess, workerDcpConfig, type HarnessInput, type HarnessResult } from './harness-activity.js';
 import { Opencode2Transcript } from './opencode2-transcript.js';
+import { opencodeFetch, turnLimit } from './opencode-http.js';
 import { readProfileHarness, writeOpencodeSetup } from './opencode-setup.js';
 import { preparePackage, type ScriptWorkerOptions } from './script-activity.js';
 import { dcpNote, pathWithRipgrep, SEARCH_FIRST_GUIDANCE, tokenSavingOn, writeDcpWrapper } from './tools.js';
@@ -253,7 +254,7 @@ export async function runOpencode2(o: ScriptWorkerOptions & { capabilities: Work
       }
     };
     const url = await serverUrl(proc, 30_000);
-    const c = (client = OpenCode.make({ baseUrl: url, headers: { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` } }));
+    const c = (client = OpenCode.make({ baseUrl: url, fetch: opencodeFetch, headers: { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` } }));
     const location = { directory: project };
     transcript = new Opencode2Transcript(c, sink);
     transcript.start();
@@ -289,18 +290,14 @@ export async function runOpencode2(o: ScriptWorkerOptions & { capabilities: Work
 
     const readState = (): BridgeState => JSON.parse(readFileSync(stateFile, 'utf8'));
     const deadline = started + input.timeoutMs;
-    // A queued prompt returns at once; the turn is over when `session.wait` returns. Past the step's deadline the
-    // turn is interrupted, so the step ends with what the bridge has.
+    // A queued prompt returns at once; the turn is over when `session.wait` returns, however long the model takes.
+    // Past the step's deadline the turn is interrupted, so the step ends with what the bridge has.
     const waitTurn = async () => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<'late'>((r) => (timer = setTimeout(() => r('late'), Math.max(1000, deadline - Date.now()))));
+      const limit = turnLimit({ deadline, cancel: ctx.cancellationSignal, interrupt });
       try {
-        if ((await Promise.race([step('wait', () => c.session.wait({ sessionID: session.id })), late])) === 'late') {
-          interrupt();
-          await step('wait', () => c.session.wait({ sessionID: session.id }));
-        }
+        await step('wait', () => c.session.wait({ sessionID: session.id }, { signal: limit.signal }));
       } finally {
-        clearTimeout(timer);
+        limit.done();
       }
     };
     const send = async (text: string, resume = true) => {
@@ -400,7 +397,9 @@ export async function runOpencode2(o: ScriptWorkerOptions & { capabilities: Work
         return await finish({ error: { class: /auth/i.test(message) || err.status === 401 || err.status === 403 ? ErrorClass.authorization : isRejectedRequest(err) ? ErrorClass.needsOperator : ErrorClass.transient, message: `opencode: ${message}` } }, state);
       }
       if (limitHit) {
-        if (transcript.calls >= allowed + WRAP_UP_CALLS) {
+        // As in OpenCode 1, the first time always ask for the result: calls already on their way when the turn was
+        // interrupted are counted late, and can pass the wrap-up allowance before the agent was ever told to stop.
+        if (stepLimitReached && transcript.calls >= allowed) {
           return await finish({ error: { class: ErrorClass.contractViolation, message: `the agent used its ${allowed} model calls and did not call ${SUBMIT_TOOL}` } }, state);
         }
         limitHit = false;
