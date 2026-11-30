@@ -58,12 +58,14 @@ export async function runGatewayBridge(env: NodeJS.ProcessEnv = process.env) {
   save(load());
 
   const text = (t: string, isError = false) => ({ content: [{ type: 'text' as const, text: t }], ...(isError ? { isError: true } : {}) });
+  // A harness that checks arguments itself would reject a bad call before the repair below could see it.
+  const advertised = env.AZHI_BRIDGE_LOOSE_SUBMIT ? looseSubmitSchema(submitSchema) : submitSchema;
   const server = new Server({ name: 'azhi', version: '0.1.0' }, { capabilities: { tools: {} } });
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: [
       ...tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.input_schema as { type: 'object' } })),
-      { name: SUBMIT_TOOL, description: 'Return the final result of this node. Call exactly once.', inputSchema: submitSchema as { type: 'object' } },
+      { name: SUBMIT_TOOL, description: 'Return the final result of this node. Call exactly once.', inputSchema: advertised as { type: 'object' } },
     ],
   }));
 
@@ -131,6 +133,29 @@ export async function runGatewayBridge(env: NodeJS.ProcessEnv = process.env) {
   });
 
   await server.connect(new StdioServerTransport());
+}
+
+/**
+ * The submit_output schema without its top-level `required` list and its `maxLength` limits, which are
+ * stated in the field's description instead. Only what the model is shown: output is still validated
+ * against the full schema. `oneOf` and `not` are kept as they are, since loosening inside them can reject more.
+ */
+export function looseSubmitSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  const { required: _, ...rest } = schema;
+  return dropMaxLength(rest) as Record<string, unknown>;
+}
+
+function dropMaxLength(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(dropMaxLength);
+  if (!node || typeof node !== 'object') return node;
+  const { maxLength, ...out } = node as Record<string, unknown>;
+  if (typeof maxLength === 'number') out.description = [out.description, `At most ${maxLength} characters.`].filter(Boolean).join(' ');
+  for (const k of ['items', 'prefixItems', 'additionalProperties', 'anyOf', 'allOf']) if (k in out) out[k] = dropMaxLength(out[k]);
+  // In these the keys are names, not keywords: a field may itself be called maxLength.
+  for (const k of ['properties', 'patternProperties', '$defs', 'definitions']) {
+    if (out[k] && typeof out[k] === 'object') out[k] = Object.fromEntries(Object.entries(out[k] as object).map(([name, v]) => [name, dropMaxLength(v)]));
+  }
+  return out;
 }
 
 const LEAK = /<\/[\w-]+>\s*<parameter name="([\w-]+)">([\s\S]*?)(?:<\/parameter>|$)/g;

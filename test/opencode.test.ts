@@ -127,6 +127,17 @@ describe.skipIf(!up)('OpenCode adapter conformance', () => {
     expect(d.run.error.class).toBe('contract_violation');
   });
 
+  it('lets a leaked parameter reach the bridge, which repairs it', async () => {
+    script = [
+      { tool: 'submit_output', input: { summary: '1 of 4 runs failed (r3).</summary>\n<parameter name="failed">1</parameter>' } },
+      { text: 'done' },
+    ];
+    const { run_id } = await h.api.post<{ run_id: string }>('/v1/runs', { version, inputs: {} });
+    const d = await waitForRun(h.api, run_id, 120_000);
+    expect(d.run.error).toBeNull();
+    expect(d.attempts.find((a: any) => a.node_id === 'explain')).toMatchObject({ state: 'succeeded', output: { summary: '1 of 4 runs failed (r3).', failed: 1 } });
+  });
+
   it("runs a profile's agent and command, with only its read tool (and DCP's when installed) added", async () => {
     const harnessVersion = (await uploadDir(h.api, harnessPackage())).version.id;
     script = [
