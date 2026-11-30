@@ -23,9 +23,6 @@ export function Overview() {
   // Runs paused on an approval already show above, as decisions.
   const decided = new Set(waiting.map((a) => a.run_id));
   const running = (open.data ?? []).filter((r) => !decided.has(r.id));
-  const day = d.last_24h;
-  const failed = (day.failed ?? 0) + (day.delivery_failed ?? 0) + (day.expired ?? 0);
-  const total = Object.values(day).reduce((n, x) => n + (x ?? 0), 0);
   const next = d.schedules.find((s) => s.next_occurrence_at);
   return (
     <>
@@ -37,70 +34,63 @@ export function Overview() {
           next ? `next scheduled run ${ago(next.next_occurrence_at)}` : null,
         ].filter(Boolean).join(' · ')}
       />
-      <div className="hero">
-        <section className="today-sec" aria-labelledby="t-decisions">
-          <header>
-            <h2 id="t-decisions">Waiting for a decision</h2>
-            {mine ? <span className="hero-count">{mine} to review</span> : null}
-            {waiting.length ? <Link to="/ui/approvals" className="small">All approvals</Link> : null}
-          </header>
-          {!approvals.data ? <Loading /> : waiting.length ? waiting.slice(0, 4).map((a) => <DecisionRow key={`${a.run_id}/${a.node_id}`} a={a} />) : <p className="today-empty">No run is waiting for a person. New approvals appear here first.</p>}
-        </section>
-        <aside className="card health" aria-label="System health">
+      <StatusTiles o={d} />
+      <section className="summary" aria-label="Summary">
+        <div className="card">
           <h3>System health</h3>
           <div className="kv-list">
             <div><Link to="/ui/workers">Workers</Link><Badge tone={`s ${d.workers.online === d.workers.total && d.workers.online ? 'ok' : d.workers.online ? 'warn' : 'bad'}`}>{d.workers.online} of {d.workers.total} online</Badge></div>
             <div><Link to="/ui/alerts">Alerts</Link>{alerts.data?.length ? <Badge tone={`s ${alerts.data.some((a) => a.level === 'critical') ? 'bad' : 'warn'}`}>{alerts.data.length} open</Badge> : <Badge tone="s ok">all clear</Badge>}</div>
-            <div><Link to="/ui/usage">Model spend today</Link><span>{money(d.spend.today.amount, d.spend.today.currency, d.spend.today.complete)}</span></div>
           </div>
-          {alerts.data?.[0] ? <span className="hero-note small muted" title={alerts.data[0].message}>{alerts.data[0].message}</span> : null}
-        </aside>
+        </div>
+        <Link to="/ui/usage" className="card" style={{ color: 'inherit', textDecoration: 'none' }}>
+          <h3>Model spend <span className="small">Limits</span></h3>
+          <div className="kv-list">
+            <div><span>Today</span><span>{money(d.spend.today.amount, d.spend.today.currency, d.spend.today.complete)}</span></div>
+            <div><span>Last 7 days</span><span>{money(d.spend.week.amount, d.spend.week.currency, d.spend.week.complete)}</span></div>
+          </div>
+          <span className="small muted">{spendHint(d.spend.week)}</span>
+        </Link>
+        <Busiest o={d} usage={usage.data} />
+        <div className="card">
+          <h3>Coming up <Link to="/ui/schedules" className="small">Schedules</Link></h3>
+          {d.schedules.length ? (
+            <div className="kv-list">
+              {d.schedules.slice(0, 5).map((s) => (
+                <div key={s.id}><Link to={`/ui/workflows/${encodeURIComponent(s.workflow)}`}>{s.workflow}</Link><span title={when(s.next_occurrence_at)}>{s.next_occurrence_at ? ago(s.next_occurrence_at) : 'not planned'}</span></div>
+              ))}
+            </div>
+          ) : <p className="muted small">No schedules are on.</p>}
+        </div>
+      </section>
+      {/* What needs a person, set apart from the numbers around it. */}
+      <div className="today action-band">
+        <section className="today-sec" aria-labelledby="t-decisions">
+          <header>
+            <h2 id="t-decisions">Waiting for a decision</h2>
+            {mine ? <span className="to-review">{mine} to review</span> : null}
+            {waiting.length ? <Link to="/ui/approvals" className="small">All approvals</Link> : null}
+          </header>
+          {!approvals.data ? <Loading /> : waiting.length ? waiting.slice(0, 4).map((a) => <DecisionRow key={`${a.run_id}/${a.node_id}`} a={a} />) : <p className="today-empty">No run is waiting for a person. New approvals appear here first.</p>}
+        </section>
+        <section className="today-sec" aria-labelledby="t-alerts">
+          <header><h2 id="t-alerts">Needs attention</h2><Link to="/ui/alerts" className="small">Alerts and Slack</Link></header>
+          {!alerts.data ? <Loading /> : alerts.data.length ? <div className="card"><AlertList alerts={alerts.data} /></div> : <p className="today-empty">All clear. Nothing needs attention.</p>}
+        </section>
       </div>
 
-      <StatusTiles o={d} />
+      <Trends o={d} usage={usage.data} />
+
       <div className="today">
-        <div className="today-main">
-          {alerts.data?.length ? (
-            <section className="today-sec" aria-labelledby="t-alerts">
-              <header><h2 id="t-alerts">Needs attention</h2><Link to="/ui/alerts" className="small">Alerts and Slack</Link></header>
-              <div className="card"><AlertList alerts={alerts.data} /></div>
-            </section>
-          ) : null}
+        <section className="today-sec" aria-labelledby="t-running">
+          <header><h2 id="t-running">Running now</h2><Link to="/ui/runs?state=running,queued,waiting" className="small">All open runs</Link></header>
+          {!open.data ? <Loading /> : running.length ? running.map((r) => <RunRowLink key={r.id} r={r} />) : <p className="today-empty">No runs in progress.</p>}
+        </section>
 
-          <Trends o={d} usage={usage.data} />
-
-          <section className="today-sec" aria-labelledby="t-running">
-            <header><h2 id="t-running">Running now</h2><Link to="/ui/runs?state=running,queued,waiting" className="small">All open runs</Link></header>
-            {!open.data ? <Loading /> : running.length ? running.map((r) => <RunRowLink key={r.id} r={r} />) : <p className="today-empty">No runs in progress.</p>}
-          </section>
-
-          <section className="today-sec" aria-labelledby="t-done">
-            <header><h2 id="t-done">Recently finished</h2><Link to="/ui/runs" className="small">All runs</Link></header>
-            {!done.data ? <Loading /> : done.data.length ? done.data.map((r) => <RunRowLink key={r.id} r={r} />) : <p className="today-empty">No run has finished yet. Start one from <Link to="/ui/workflows">Workflows</Link>.</p>}
-          </section>
-        </div>
-
-        <aside className="side-col" aria-label="Summary">
-          <Link to="/ui/usage" className="card" style={{ color: 'inherit', textDecoration: 'none' }}>
-            <h3>Model spend <span className="small">Limits</span></h3>
-            <div className="kv-list">
-              <div><span>Today</span><span>{money(d.spend.today.amount, d.spend.today.currency, d.spend.today.complete)}</span></div>
-              <div><span>Last 7 days</span><span>{money(d.spend.week.amount, d.spend.week.currency, d.spend.week.complete)}</span></div>
-            </div>
-            <span className="small muted">{spendHint(d.spend.week)}</span>
-          </Link>
-          <Busiest o={d} usage={usage.data} />
-          <div className="card">
-            <h3>Coming up <Link to="/ui/schedules" className="small">Schedules</Link></h3>
-            {d.schedules.length ? (
-              <div className="kv-list">
-                {d.schedules.slice(0, 5).map((s) => (
-                  <div key={s.id}><Link to={`/ui/workflows/${encodeURIComponent(s.workflow)}`}>{s.workflow}</Link><span title={when(s.next_occurrence_at)}>{s.next_occurrence_at ? ago(s.next_occurrence_at) : 'not planned'}</span></div>
-                ))}
-              </div>
-            ) : <p className="muted small">No schedules are on.</p>}
-          </div>
-        </aside>
+        <section className="today-sec" aria-labelledby="t-done">
+          <header><h2 id="t-done">Recently finished</h2><Link to="/ui/runs" className="small">All runs</Link></header>
+          {!done.data ? <Loading /> : done.data.length ? done.data.map((r) => <RunRowLink key={r.id} r={r} />) : <p className="today-empty">No run has finished yet. Start one from <Link to="/ui/workflows">Workflows</Link>.</p>}
+        </section>
       </div>
     </>
   );
