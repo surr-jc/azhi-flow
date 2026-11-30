@@ -493,8 +493,15 @@ function Drawer({ nodes, detail: d, show, className, onHide }: { nodes: PlanNode
     ro.observe(el);
     return () => ro.disconnect();
   }, [d]);
+  // Only the strip scrolls: scrollIntoView would also move the page to a panel below the fold when it opens.
   useEffect(() => {
-    strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const el = strip.current;
+    const selected = el?.querySelector('[aria-selected="true"]');
+    if (!el || !selected) return;
+    const box = el.getBoundingClientRect();
+    const at = selected.getBoundingClientRect();
+    if (at.left < box.left) el.scrollLeft -= box.left - at.left;
+    else if (at.right > box.right) el.scrollLeft += at.right - box.right;
   }, [tab]);
   const nudge = (dir: -1 | 1) => strip.current?.scrollBy({ left: dir * 120, behavior: 'smooth' });
   return (

@@ -3,6 +3,27 @@ import { Icon } from '../icons.js';
 
 const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex="-1"])';
 
+// The page behind stays put while any dialog is open. Counted, so closing one of two does not unlock it.
+let open = 0;
+let restore = () => {};
+function lockPageScroll(): () => void {
+  if (open++ === 0) {
+    const page = document.documentElement.style;
+    const body = document.body.style;
+    const was = { overflow: body.overflow, gutter: page.scrollbarGutter };
+    // Keeps the scrollbar's space, so the page does not shift sideways when the scrollbar goes.
+    if (innerWidth > document.documentElement.clientWidth) page.scrollbarGutter = 'stable';
+    body.overflow = 'hidden';
+    restore = () => {
+      body.overflow = was.overflow;
+      page.scrollbarGutter = was.gutter;
+    };
+  }
+  return () => {
+    if (--open === 0) restore();
+  };
+}
+
 /**
  * A dialog over the page: Escape or a click outside closes it, focus moves into it, stays inside it
  * while it is open (Tab and Shift+Tab cycle) and returns to where it was. Used for workflow settings,
@@ -17,6 +38,7 @@ export function Popup({ title, sub, onClose, footer, size = 'wide', initialFocus
     const before = document.activeElement as HTMLElement | null;
     const first = initialFocus ? box.current?.querySelector<HTMLElement>(initialFocus) : null;
     (first ?? box.current)?.focus();
+    const unlock = lockPageScroll();
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') return onClose();
       if (e.key !== 'Tab' || !box.current) return;
@@ -30,6 +52,7 @@ export function Popup({ title, sub, onClose, footer, size = 'wide', initialFocus
     addEventListener('keydown', key);
     return () => {
       removeEventListener('keydown', key);
+      unlock();
       before?.focus?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
