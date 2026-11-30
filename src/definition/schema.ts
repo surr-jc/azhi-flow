@@ -207,6 +207,15 @@ export const workflowSchema = {
               required: ['command'],
               additionalProperties: false,
             },
+            smoke: {
+              type: 'object',
+              properties: {
+                command: { type: 'string', minLength: 1, maxLength: 8000 },
+                timeout: duration,
+              },
+              required: ['command'],
+              additionalProperties: false,
+            },
           },
           // A clone needs repo and ref; a local folder needs neither (the compiler checks which one it is).
           anyOf: [{ required: ['repo', 'ref'] }, { required: ['local'] }],

@@ -412,6 +412,15 @@ export function compile(authored: WorkflowDefinition, opts: CompileOptions = {})
             err('invalid_duration', `invalid workspace.test.timeout '${n.workspace.test.timeout}'`, n.id, 'workspace.test.timeout');
           }
         }
+        if (n.workspace?.smoke && n.workspace.mode !== 'write') err('workspace_smoke_needs_write', 'workspace.smoke runs the changed program after the agent edits the checkout, so it needs mode: write', n.id, 'workspace.smoke');
+        if (n.workspace?.smoke && /\{\{\w+\}\}/.test(n.workspace.smoke.command)) warn('unfilled_setting', `workspace.smoke.command is still a setting placeholder (${n.workspace.smoke.command}); the example install fills it, or edit it`, n.id, 'workspace.smoke.command');
+        if (n.workspace?.smoke?.timeout) {
+          try {
+            parseDuration(n.workspace.smoke.timeout);
+          } catch {
+            err('invalid_duration', `invalid workspace.smoke.timeout '${n.workspace.smoke.timeout}'`, n.id, 'workspace.smoke.timeout');
+          }
+        }
         if (n.workspace?.merge_ref !== undefined) {
           const clash = [n.workspace.base_ref !== undefined && 'base_ref', n.workspace.from !== undefined && 'from', n.workspace.depth !== undefined && 'depth'].filter(Boolean);
           if (clash.length) err('workspace_merge_ref', `workspace.merge_ref needs the full history and starts from the checked-out ref, so it cannot be combined with ${clash.join(', ')}`, n.id, 'workspace.merge_ref');

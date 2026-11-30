@@ -37,6 +37,8 @@ export function printPlan(p: RunPlanReport) {
     console.log(`\n${bold(n.id)} ${dim(n.type + (n.executor ? ` · ${n.executor}` : ''))}${n.tainted ? ` ${yellow(`tainted: ${n.tainted}`)}` : ''}`);
     for (const r of n.requirements) console.log(`  ${MARK_COLOUR[r.mark](r.mark.padEnd(13))} ${r.name} ${dim(r.detail)}`);
     for (const c of n.coverage) console.log(`  ${ENFORCEMENT_COLOUR[c.enforcement](c.enforcement.padEnd(13))} ${c.action} ${dim(c.detail)}`);
+    const hc = n.harness_context;
+    if (hc) console.log(`  ${(hc.over ? yellow : dim)('context'.padEnd(13))} harness about ${hc.est_tokens} tokens ${dim(`(agent and command ${hc.always_chars} characters every turn, ${hc.skills} skill(s) ${hc.skill_chars} characters when loaded; an estimate${hc.over ? ', large: trim rules the model no longer needs' : ''})`)}`);
   }
   if (p.taint.paths.length) {
     console.log(`\n${bold('taint paths')}`);

@@ -119,6 +119,12 @@ export interface AgentWorkspace {
   mode?: 'read' | 'write';
   /** Write mode: a shell command the worker runs in the checkout after the agent submits (repository code runs on the worker). */
   test?: { command: string; timeout?: string; attempts?: number };
+  /**
+   * Write mode: a shell command that runs the changed program the way a user would (start it, call it, print what
+   * it returned), once after the tests pass. Its result is evidence in the step's `workspace.smoke`; a failure goes
+   * back to the agent once.
+   */
+  smoke?: { command: string; timeout?: string };
 }
 
 export interface RetrieveNode extends NodeCommon {

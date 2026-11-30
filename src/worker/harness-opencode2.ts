@@ -22,7 +22,7 @@ import { readProfileHarness, writeOpencodeSetup } from './opencode-setup.js';
 import { preparePackage, type ScriptWorkerOptions } from './script-activity.js';
 import { dcpNote, pathWithRipgrep, SEARCH_FIRST_GUIDANCE, tokenSavingOn, writeDcpWrapper } from './tools.js';
 import { TranscriptSink } from './transcript.js';
-import { cloneWorkspace, collectChange, describeTestCommand, isolatedGitEnv, restoreTree, runWorkspaceTests, stageChange, type Checkout, type WorkspaceChange } from './workspace.js';
+import { cloneWorkspace, collectChange, describeTestCommand, isolatedGitEnv, restoreTree, runSmoke, runWorkspaceTests, stageChange, type Checkout, type WorkspaceChange } from './workspace.js';
 import { resolveWorkspace, type HarnessWorkspace } from './continuation.js';
 import { openLocalWorkspace, type OpenLocalWorkspace } from './worktree.js';
 
@@ -312,6 +312,8 @@ export async function runOpencode2(o: ScriptWorkerOptions & { capabilities: Work
     let turns = 0;
     let testRuns = 0;
     let lastTest: WorkspaceChange['tests'] | undefined;
+    let smokeRuns = 0;
+    let lastSmoke: WorkspaceChange['smoke'];
     // Past the model-call limit the turn is interrupted and the agent is asked, in a user message, to submit.
     let allowed = stepsFor(input.maxToolCalls);
     let limitHit = false;
@@ -373,7 +375,22 @@ export async function runOpencode2(o: ScriptWorkerOptions & { capabilities: Work
             continue;
           }
         }
-        const change = await collectChange(checkout, home, tree, { repo: ws.repo, ref: local?.record.branch ?? ws.ref, tests: lastTest ?? { status: 'not_run', command: '', exit_code: null, attempts: 0, output: '' }, stepLimitReached });
+        // The smoke command runs the changed program once the tests pass (or when there are none). One failure goes back.
+        if (ws.smoke && (!lastTest || lastTest.status === 'passed')) {
+          smokeRuns++;
+          mkdirSync(join(root, 'test-tmp'), { recursive: true });
+          sink.put({ id: `smoke-${smokeRuns}`, kind: 'note', text: `Running the smoke command: ${describeTestCommand(ws.smoke.command)}`, at: Date.now() });
+          const s = await runSmoke(checkout, { smoke: ws.smoke, home, tmp: join(root, 'test-tmp'), deadline, signal: ctx.cancellationSignal, redact: (x) => sink!.redactText(x), submitTool: `${MCP_NAME}_${SUBMIT_TOOL}` });
+          await restoreTree(checkout, home, tree);
+          lastSmoke = s.result;
+          sink.put({ id: `smoke-${smokeRuns}-result`, kind: s.result.status === 'passed' ? 'note' : 'error', text: `Smoke ${s.result.status === 'passed' ? 'passed' : s.timedOut ? 'timed out' : `failed (exit ${s.result.exit_code})`}.\n${s.result.output.slice(-2000)}`, at: Date.now() });
+          if (s.result.status === 'failed' && smokeRuns < 2 && Date.now() < deadline) {
+            writeFileSync(stateFile, JSON.stringify({ ...state, output: undefined }));
+            text = s.retry;
+            continue;
+          }
+        }
+        const change = await collectChange(checkout, home, tree, { repo: ws.repo, ref: local?.record.branch ?? ws.ref, tests: lastTest ?? { status: 'not_run', command: '', exit_code: null, attempts: 0, output: '' }, ...(lastSmoke ? { smoke: lastSmoke } : {}), stepLimitReached });
         sink.put({ id: 'workspace-change', kind: 'note', text: `Change: ${change.stats.files} file(s), +${change.stats.additions} -${change.stats.deletions}${change.files.length ? `\n${change.files.map((f) => `${f.status} ${f.path}`).join('\n')}` : ''}`, at: Date.now() });
         return await finish({ output: { ...(state.output as Record<string, unknown>), workspace: change } }, state);
       }

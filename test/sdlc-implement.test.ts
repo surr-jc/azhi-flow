@@ -167,6 +167,24 @@ describe('SDLC implement example: definition checks', () => {
     delete (readOnly.nodes.find((n) => n.id === 'build') as any).workspace.mode;
     expect(compile(readOnly, { pkg, catalog: staticCatalog(tools) }).diagnostics.map((d) => d.code)).toContain('workspace_test_needs_write');
   });
+
+  it('accepts a smoke command on a write checkout, and refuses one on a read checkout or with a bad timeout', () => {
+    const pkg = packageFromDirectory(PKG);
+    const tools = parse(readFileSync(`${PKG}/azhi.config.yaml`, 'utf8')).tools;
+    const text = pkg.readText(pkg.manifest.workflow)!;
+    const withSmoke = loadDefinitionText(text.replace(/^( +)test:(\r?)$/m, '$1smoke: {command: node app.mjs --version, timeout: 2m}$2\n$1test:$2'));
+    expect(withSmoke.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const def = withSmoke.definition!;
+    expect((def.nodes.find((n) => n.id === 'build') as any).workspace.smoke).toEqual({ command: 'node app.mjs --version', timeout: '2m' });
+    const codes = (d: typeof def) => compile(d, { pkg, catalog: staticCatalog(tools) }).diagnostics.filter((x) => x.severity === 'error').map((x) => x.code);
+    expect(codes(def)).not.toContain('workspace_smoke_needs_write');
+    const readOnly = structuredClone(def);
+    delete (readOnly.nodes.find((n) => n.id === 'build') as any).workspace.mode;
+    expect(codes(readOnly)).toContain('workspace_smoke_needs_write');
+    const badTimeout = structuredClone(def);
+    (badTimeout.nodes.find((n) => n.id === 'build') as any).workspace.smoke.timeout = 'soon';
+    expect(codes(badTimeout)).toContain('invalid_duration');
+  });
 });
 
 describe.skipIf(!up || !memoryLimits)('SDLC implement example with OpenCode', () => {

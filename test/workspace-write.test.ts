@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startFakeGit } from '../src/testing/fake-git.js';
-import { cloneWorkspace, collectChange, restoreTree, runWorkspaceTests, stageChange, type Checkout } from '../src/worker/workspace.js';
+import { cloneWorkspace, collectChange, restoreTree, runSmoke, runWorkspaceTests, stageChange, type Checkout } from '../src/worker/workspace.js';
 
 /**
  * A write-mode workspace on the worker: git metadata moves out of the folder the agent edits, the change
@@ -107,6 +107,22 @@ describe.skipIf(!hasGit)('write-mode workspace', () => {
       const slow = await runWorkspaceTests(c, { command: 'sleep 20', home, tmp: step, timeoutMs: 500 });
       expect(slow).toMatchObject({ exit_code: null, timed_out: true });
     }
+  });
+
+  it('runs a smoke command as evidence, redacts its output, and words a failure for the agent', async () => {
+    const { c, home, step } = await clone('smoke');
+    const redact = (s: string) => s.replaceAll('sekret', '[redacted]');
+    const o = { home, tmp: step, deadline: Date.now() + 30_000, redact, submitTool: 'azhi_submit' };
+    const ok = await runSmoke(c, { ...o, smoke: { command: 'echo app-ran sekret', timeoutMs: 30_000 } });
+    expect(ok.result).toMatchObject({ status: 'passed', exit_code: 0, command: 'echo app-ran sekret' });
+    expect(ok.result.output).toContain('app-ran [redacted]');
+    const bad = await runSmoke(c, { ...o, smoke: { command: win ? 'echo crashed && exit /b 4' : 'echo crashed; exit 4', timeoutMs: 30_000 } });
+    expect(bad.result).toMatchObject({ status: 'failed', exit_code: 4 });
+    expect(bad.retry).toContain('failed with exit code 4');
+    expect(bad.retry).toContain('call azhi_submit again');
+    const tree = await stageChange(c, home);
+    const change = await collectChange(c, home, tree, { repo: 'acme/shop', ref: 'HEAD', tests: { status: 'passed', command: 't', exit_code: 0, attempts: 1, output: '' }, smoke: bad.result });
+    expect(change.smoke).toMatchObject({ status: 'failed', exit_code: 4 });
   });
 
   it.skipIf(win)('refuses to hand on a symbolic link the change adds', async () => {

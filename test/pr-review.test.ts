@@ -379,6 +379,8 @@ describe.skipIf(!up)('PR review example with OpenCode', () => {
     expect(node.coverage).toContainEqual(expect.objectContaining({ action: 'workspace clone', enforcement: 'harness' }));
     expect(node.coverage).toContainEqual(expect.objectContaining({ action: 'OpenCode tools read, grep, glob, skill', enforcement: 'harness' }));
     expect(node.coverage).toContainEqual(expect.objectContaining({ action: 'MCP server repo-facts', enforcement: 'unobservable' }));
+    expect(node.harness_context).toMatchObject({ over: false });
+    expect(node.harness_context.est_tokens).toBeGreaterThan(0);
   });
 
   it('skips a closed or merged pull request: no reviewer runs, nothing is posted or sent', async () => {

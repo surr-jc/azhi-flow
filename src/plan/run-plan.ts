@@ -47,6 +47,32 @@ export interface NodePlan {
   tainted?: string;
   /** An agent step's model: where the provider and model came from (its profile, the workflow's defaults, or this run's choice). */
   model?: { provider: string; name: string | null; source: 'profile' | 'server_default' | 'workflow_default' | 'run_choice' };
+  /** An OpenCode step's harness files, measured: what the model reads besides the step's input. */
+  harness_context?: HarnessContext;
+}
+
+/**
+ * The size of an OpenCode step's harness: the agent and command bodies are in front of the model on every turn,
+ * a skill's body once the agent loads it. Tokens are estimated at four characters each, never counted; `over` says the
+ * estimate passed HARNESS_CONTEXT_WARN_TOKENS, a hint to trim rules, not a limit.
+ */
+export interface HarnessContext {
+  always_chars: number;
+  skill_chars: number;
+  skills: number;
+  est_tokens: number;
+  over: boolean;
+}
+
+export const HARNESS_CONTEXT_WARN_TOKENS = 12_000;
+
+export async function harnessContextSize(oc: NonNullable<AgentProfile['harness']>['opencode'], read: (path: string) => Promise<Buffer | undefined>): Promise<HarnessContext> {
+  const size = async (p?: string) => (p ? ((await read(p))?.toString('utf8').length ?? 0) : 0);
+  const always = (await size(oc?.agent)) + (await size(oc?.command));
+  let skill = 0;
+  for (const d of oc?.skills ?? []) skill += await size(`${d.replace(/\/$/, '')}/SKILL.md`);
+  const est = Math.ceil((always + skill) / 4);
+  return { always_chars: always, skill_chars: skill, skills: (oc?.skills ?? []).length, est_tokens: est, over: est > HARNESS_CONTEXT_WARN_TOKENS };
 }
 
 export interface Blocker {
@@ -222,6 +248,13 @@ export async function buildRunPlan(ctx: AppContext, workspaceId: string, version
           detail: `runs on the worker in the checkout, after the agent's edits, with no secrets in its environment (up to ${ws.test.attempts ?? 1} attempt(s)); this executes repository code the agent may have written, so use a worker you would trust as a CI runner for this repository`,
         });
       }
+      if (ws.smoke) {
+        np.coverage.push({
+          action: `smoke command: ${ws.smoke.command}`,
+          enforcement: 'unobservable',
+          detail: 'runs the changed program once on the worker after the tests pass, with no secrets in its environment; its exit code and output are evidence in the step\'s workspace.smoke, and one failure goes back to the agent. It proves only what the command exercises',
+        });
+      }
     }
     let harness: AgentProfile['harness'];
     try {
@@ -234,6 +267,7 @@ export async function buildRunPlan(ctx: AppContext, workspaceId: string, version
     for (const name of Object.keys(oc?.mcp ?? {})) {
       np.coverage.push({ action: `MCP server ${name}`, enforcement: 'unobservable', detail: 'a local process from the package, outside the gateway; its calls are not ledgered (trusted-author packages only)' });
     }
+    if (oc) np.harness_context = await harnessContextSize(oc, (p) => packageFile(ctx, workspaceId, version.package_hash, p).catch(() => undefined));
   };
 
   /** A child workflow a step starts (a subworkflow step, or the body of a parallel step): published, and not this workflow. */

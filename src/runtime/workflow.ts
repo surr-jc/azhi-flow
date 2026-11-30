@@ -178,6 +178,7 @@ export async function azhiRun(input: RunInput): Promise<RunStatus> {
             ...(ws.depth ? { depth: ws.depth } : {}),
             ...(ws.mode === 'write' ? { mode: 'write' as const } : {}),
             ...(ws.mode === 'write' && ws.test ? { test: { command: ws.test.command, timeoutMs: ws.test.timeout ? parseDuration(ws.test.timeout) : 600_000, attempts: ws.test.attempts ?? 1 } } : {}),
+            ...(ws.mode === 'write' && ws.smoke ? { smoke: { command: ws.smoke.command, timeoutMs: ws.smoke.timeout ? parseDuration(ws.smoke.timeout) : 120_000 } } : {}),
           }
         : undefined;
       // Where the continuing step's change lives. Only the ref goes through here: the server reads the change from
