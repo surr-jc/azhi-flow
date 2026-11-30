@@ -47,7 +47,7 @@ export async function startFromSlack(
       if (!token) throw new Error("the secret 'slack-bot-token' is not set");
       const posted = await postMessage(
         { token: token.value, apiUrl: ctx.settings.slackApiUrl },
-        { channel, ...(a.threadTs ? { threadTs: a.threadTs } : {}), text: `<@${a.slackUser}> started ${workflow} (${runId}). Approvals and the result will appear in this thread.\n<${link}|Open in mission control>`, dedupeKey: `run-start:${runId}` },
+        { channel, ...(a.threadTs ? { threadTs: a.threadTs } : {}), text: `<@${a.slackUser}> started ${workflow} (${runId}). Approvals and the result will appear in this thread. Ask \`@azhi status\` or \`@azhi why\` here at any time.\n<${link}|Open in mission control>`, dedupeKey: `run-start:${runId}` },
       );
       if (!a.threadTs) await ctx.pool.query(`UPDATE slack_run_threads SET channel=$2, thread_ts=$3 WHERE run_id=$1`, [runId, posted.channel, posted.ts]);
     } catch (e) {

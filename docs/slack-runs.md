@@ -49,6 +49,35 @@ because a mention has no private reply. Mentions by bots and resent events are i
 Refusals (unlinked user, low role, not allowed, usage errors, blockers) are private replies and start nothing.
 Slack resends a command it thinks timed out; those retries are ignored so a run starts once.
 
+## Ask about a run
+
+In a run's thread, ask:
+
+```
+@azhi status
+@azhi why
+```
+
+Elsewhere, name the run: `@azhi status <run_id>` or `@azhi why <run_id>`. In a direct message no mention is
+needed. This needs the Event Subscriptions setup under "Tagging the app" (plus `message.im` and the `im:history`
+scope for direct messages); the `/azhi` command does not answer these, because Slack does not run slash commands
+inside threads. No new setting is needed: it works when runs from Slack or the Slack assistant is turned on.
+
+- **`status`** replies with the state, the duration, the steps attempted so far, what is running or waiting for
+  approval, and a link to mission control.
+- **`why`** replies, for a run that failed, expired or failed to deliver, with the recorded run error, each failed
+  step's latest error, any external write that failed or whose outcome is unknown, and any failed subworkflow run to
+  ask about next. No model is involved and no cause is inferred: what was not recorded reads "unavailable".
+- Any Slack user linked to an enabled Azhi Flow user may ask, whatever their role. Runs of other workspaces are not
+  visible.
+- If a thread has several runs, the newest is shown and the reply says so.
+- Only these exact forms are fixed commands. Something like "why did it fail?" goes to the
+  [assistant](slack-assistant.md) if it is on, which is told which run the thread follows.
+
+The replies are seen by everyone in the channel, including people who are not Azhi Flow users. Run inputs, outputs
+and transcripts are not posted. Error messages have token-shaped strings redacted, which does not catch every kind of
+sensitive text, so choose the channel with that in mind.
+
 ## Inputs are data
 
 Everything after the workflow slug is untrusted text. It only becomes string inputs: keys must look like
@@ -62,4 +91,4 @@ The result line shows the run state and duration. A duration or error that is no
 
 ## Not included
 
-Progress for individual steps, and `status` or `cancel` (as a command or a mention). Only `run` is understood.
+Progress posted as each step runs, `cancel` as a command or a mention, and `status` or `why` as a slash command.

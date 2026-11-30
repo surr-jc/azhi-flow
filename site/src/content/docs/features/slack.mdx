@@ -37,7 +37,21 @@ Type the command in Slack, or mention the app in a channel it has been invited t
   and a reply in the thread for a mention.
 - Slack resends a command it thinks timed out; the retry is ignored, so the run starts once.
 
-Not included: step-by-step progress in Slack, and `status` or `cancel` as a command or a mention.
+## Ask about a run
+
+In a run's thread, `@azhi status` shows where the run is, and `@azhi why` shows the recorded reason it failed: the
+run error, the failed steps, and any external write that failed or has an unknown outcome. Elsewhere, add the run ID:
+`@azhi why <run_id>`. In a direct message no mention is needed.
+
+- No model is involved and no cause is inferred. What was not recorded reads "unavailable".
+- Any Slack user linked to an Azhi Flow user may ask. Everyone in the channel sees the reply.
+- Inputs, outputs and transcripts are not posted. Token-shaped strings in errors are redacted, which does not catch
+  every kind of sensitive text.
+- This needs the app's `app_mention` event (and `message.im` for direct messages).
+- Other questions go to the assistant, if it is on. In a run's thread it knows which run you mean.
+
+Not included: progress posted as each step runs, `cancel` as a command or a mention, and `status` or `why` as a slash
+command.
 
 ## Chat with the assistant in Slack
 

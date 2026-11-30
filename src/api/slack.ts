@@ -14,6 +14,7 @@ import { resolveSecret } from '../server/secrets.js';
 import { decideProposal, handleSlackChat, proposalWorkspace, slackAssistantSettings } from '../server/slack-assistant.js';
 import { parseRunCommand, slackCommandSettings, stripMentions } from '../server/slack-runs.js';
 import { startFromSlack } from '../server/slack-start.js';
+import { parseRunQuery, queryTarget, replyRunQuery, RUN_QUERY_USAGE } from '../server/slack-status.js';
 import { requireRole } from './auth.js';
 
 /**
@@ -229,6 +230,14 @@ export function registerSlackRoutes(app: FastifyInstance, d: AssistantDeps) {
             if (token) await postMessage({ token: token.value, apiUrl: ctx.settings.slackApiUrl }, { channel, threadTs, text: note, dedupeKey: `mention-reply:${channel}:${ts}:${Date.now()}` }).catch(() => undefined);
           },
         });
+        return reply.status(200).send();
+      }
+      // `status` and `why` are answered from the recorded run, with or without the assistant. Without a run to
+      // answer about, they are ordinary chat (a "why?" that follows up on the assistant's last reply).
+      const query = parseRunQuery(text);
+      const target = query ? await queryTarget(ctx, workspace, query, channel, threadTs) : undefined;
+      if (query && target) {
+        void replyRunQuery(ctx, workspace, { query, target, slackUser, channel, threadTs, ts }, log);
       } else if (!text) {
         log?.(`slack events: ${e.type} not handled: empty text`);
       } else if ((await slackAssistantSettings(ctx, workspace)).enabled === true) {
@@ -240,7 +249,7 @@ export function registerSlackRoutes(app: FastifyInstance, d: AssistantDeps) {
         if (token) {
           await postMessage(
             { token: token.value, apiUrl: ctx.settings.slackApiUrl },
-            { channel, threadTs, text: 'The assistant is turned off for Slack. An admin can turn it on under System, Slack, Chat with the assistant in Slack. To start a workflow, use `@azhi run <workflow>`.', dedupeKey: `assistant-off:${channel}:${ts}` },
+            { channel, threadTs, text: query ? RUN_QUERY_USAGE : `The assistant is turned off for Slack. An admin can turn it on under System, Slack, Chat with the assistant in Slack. To start a workflow, use \`@azhi run <workflow>\`. ${RUN_QUERY_USAGE}`, dedupeKey: `assistant-off:${channel}:${ts}` },
           ).catch(() => undefined);
         }
       }

@@ -79,9 +79,11 @@ export function checkPage(raw: unknown): PageContext | undefined {
 function system(p: Caller, info: { label: string; model: string }, page?: PageContext, surface: Surface = 'web'): string {
   const where = !page
     ? ''
-    : page.kind === 'page' || !page.id
-      ? ` They are on ${page.path}.`
-      : ` They are looking at ${page.kind} \`${page.id}\` (${page.path}); "this ${page.kind}" means it.`;
+    : surface === 'slack' && page.kind === 'run' && page.id
+      ? ` This Slack thread follows run \`${page.id}\` (${page.path}); "this run" or "it" means that run unless they name another.`
+      : page.kind === 'page' || !page.id
+        ? ` They are on ${page.path}.`
+        : ` They are looking at ${page.kind} \`${page.id}\` (${page.path}); "this ${page.kind}" means it.`;
   return `${SKILL}\n\n## This session\n\nToday is ${new Date().toISOString().slice(0, 10)}. You run on ${info.label} (${info.model}). The person has the role \`${p.role}\`.${where}${surface === 'slack' ? ' This session is in Slack: write Slack mrkdwn (*bold*, `code`, no tables or headings), keep answers short, and link to mission control for detail.' : ''}`;
 }
 

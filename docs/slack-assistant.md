@@ -61,7 +61,12 @@ no restart; the connection line appears within that interval. A workspace withou
 Each conversation is a Slack thread. Replies in a channel thread without a mention are not read.
 
 `@azhi run <workflow> key=value` still starts a workflow, exactly as in [running workflows from Slack](slack-runs.md).
-Any other mention text is a chat message.
+`@azhi status` and `@azhi why` get [fixed answers about a run](slack-runs.md#ask-about-a-run) when the thread follows
+one or a run ID is given. Any other mention text is a chat message.
+
+In a thread that follows a run, the assistant is told which run it is (the newest, if there are several), so "why did
+it fail?" needs no ID. The ownership rule below still applies there; the fixed `status` and `why` answers work for any
+linked user.
 
 ## Which model answers
 

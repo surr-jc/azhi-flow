@@ -10,6 +10,7 @@ import { audit } from './catalog.js';
 import type { AppContext } from './context.js';
 import { resolveSecret } from './secrets.js';
 import { linkedSlackUser } from './slack-start.js';
+import { threadRuns } from './slack-status.js';
 
 /**
  * The assistant in Slack (docs/slack-assistant.md): a DM or an `@azhi` mention starts a conversation
@@ -76,7 +77,9 @@ export async function handleSlackChat(d: AssistantDeps, workspace: string, a: { 
     placeholder = await post('Thinking…');
     const principal = { kind: 'user', workspaceId: workspace, userId: linked.id, role: linked.role } as const;
     chosen = await slackAssistantSettings(ctx, workspace);
-    const r = await assistantTurn(d, principal, { messages: claimed.messages, text: clip(a.text, MAX_TEXT), surface: 'slack', ...(chosen.provider ? { provider: chosen.provider, ...(chosen.model ? { model: chosen.model } : {}) } : {}) });
+    // The id comes from our own record of the thread, never from the message text.
+    const [run] = await threadRuns(ctx, workspace, a.channel, a.threadTs);
+    const r = await assistantTurn(d, principal, { messages: claimed.messages, text: clip(a.text, MAX_TEXT), surface: 'slack', ...(run ? { page: { kind: 'run' as const, id: run, path: `/ui/runs/${run}` } } : {}), ...(chosen.provider ? { provider: chosen.provider, ...(chosen.model ? { model: chosen.model } : {}) } : {}) });
     const proposal = r.event.kind === 'action_proposal' ? r.event.proposal : undefined;
     const text = lastReply(r.messages) || (proposal ? 'This needs your confirmation:' : '(no reply)');
     await updateMessage(cfg, { ...placeholder, text: clip(toMrkdwn(text), 3000), blocks: replyBlocks(text) });

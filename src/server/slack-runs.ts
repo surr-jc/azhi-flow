@@ -1,3 +1,4 @@
+import { redactor } from '../agents/transcript.js';
 import { postMessage } from '../gateway/tools/slack.js';
 import { clip, escapeMrkdwn, runLink } from '../gateway/tools/slack-format.js';
 import { AzhiError, ErrorClass } from '../lib/errors.js';
@@ -18,6 +19,7 @@ export interface SlackCommandSettings {
   channel?: string;
 }
 
+const redact = redactor([]);
 const USAGE = 'Usage: `/azhi run <workflow> key=value ...`';
 const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const KEY = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
@@ -86,9 +88,11 @@ export function resultText(r: { workflow: string; state: string; started_at?: st
   const start = r.started_at ? new Date(r.started_at).getTime() : NaN;
   const end = r.ended_at ? new Date(r.ended_at).getTime() : NaN;
   const duration = Number.isFinite(start) && Number.isFinite(end) && end >= start ? `${Math.round((end - start) / 1000)}s` : 'unavailable';
-  const message = typeof r.error?.message === 'string' && r.error.message ? `\nError: ${escapeMrkdwn(clip(r.error.message, 500))}` : '';
+  // Redacted before it is cut, so a cut cannot leave part of a token unrecognised.
+  const message = typeof r.error?.message === 'string' && r.error.message ? `\nError: ${escapeMrkdwn(clip(redact(r.error.message), 500))}` : '';
+  const hint = ['failed', 'delivery_failed', 'expired'].includes(r.state) ? '\nAsk `@azhi why` in this thread for details.' : '';
   const steps = r.steps ? `\nSteps: ${r.steps.succeeded} of ${r.steps.total} succeeded${r.steps.failed.length ? `; failed: ${r.steps.failed.slice(0, 5).map((n) => `\`${escapeMrkdwn(clip(n, 60))}\``).join(', ')}` : ''}` : '';
-  return `${icon} *${escapeMrkdwn(r.workflow)}* ${r.state.replace('_', ' ')} (duration: ${duration})${steps}${message}\n<${link}|Open in mission control>`;
+  return `${icon} *${escapeMrkdwn(r.workflow)}* ${r.state.replace('_', ' ')} (duration: ${duration})${steps}${message}${hint}\n<${link}|Open in mission control>`;
 }
 
 /** Thread to post into for a run, when it was started from Slack and its root message exists. */
