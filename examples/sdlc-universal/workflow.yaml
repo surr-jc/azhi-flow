@@ -294,11 +294,15 @@ nodes:
       reviewers and the pull request know what a passing check covers."
     runtime: python
     entrypoint: scripts/gate_scope.py
+    # Runs on every path: the builds, reviews and finalize read it, and a step is skipped when anything it reads
+    # was skipped. When the base passed its tests there is no static run to read.
+    merge: any
     depends_on:
+      - preflight_gate
       - preflight_b
     input:
       map: "{'full_output': nodes.preflight.output.workspace.tests.output, 'static_output':
-        nodes.preflight_b.output.workspace.tests.output}"
+        has(nodes.preflight_b) ? nodes.preflight_b.output.workspace.tests.output : ''}"
     output_schema: schemas/gate_scope.json
     limits:
       time: 1m

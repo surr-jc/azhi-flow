@@ -239,6 +239,29 @@
             "additionalProperties": false
           }
         },
+        "decisions_made": {
+          "type": "array",
+          "maxItems": 8,
+          "description": "The calls the planner made itself (internal structure, naming, which existing pattern to mirror), one line each, so the design review can overturn one",
+          "items": {
+            "type": "object",
+            "properties": {
+              "decision": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "why": {
+                "type": "string",
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "decision",
+              "why"
+            ],
+            "additionalProperties": false
+          }
+        },
         "open_questions": {
           "type": "array",
           "maxItems": 6,
@@ -331,6 +354,7 @@
         "tasks",
         "test_plan",
         "risks",
+        "decisions_made",
         "open_questions",
         "confidence",
         "touches_sensitive",

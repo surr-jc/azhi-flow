@@ -11,7 +11,7 @@
     "format": "azhi-plan/1",
     "compiler": "0.1.0",
     "workflowId": "sdlc-universal",
-    "definitionHash": "sha256:46f65a3e971696e7885d4cb6ac402c3ba9804024e3b9a94398d7241b62792f4e",
+    "definitionHash": "sha256:1bec792486726fe110c31227d9b24d3e3ec16e100ac8e6e94ac9dad0ff0223b8",
     "inputsSchema": {
       "type": "object",
       "properties": {
@@ -663,7 +663,8 @@
         "type": "script",
         "deps": [
           "preflight",
-          "preflight_b"
+          "preflight_b",
+          "preflight_gate"
         ],
         "dataDeps": [
           "preflight",
@@ -675,11 +676,13 @@
           "description": "Say, project by project, what the two preflight runs could and could not verify, so the approver, the reviewers and the pull request know what a passing check covers.",
           "runtime": "python",
           "entrypoint": "scripts/gate_scope.py",
+          "merge": "any",
           "depends_on": [
+            "preflight_gate",
             "preflight_b"
           ],
           "input": {
-            "map": "{'full_output': nodes.preflight.output.workspace.tests.output, 'static_output': nodes.preflight_b.output.workspace.tests.output}"
+            "map": "{'full_output': nodes.preflight.output.workspace.tests.output, 'static_output': has(nodes.preflight_b) ? nodes.preflight_b.output.workspace.tests.output : ''}"
           },
           "output_schema": "schemas/gate_scope.json",
           "limits": {

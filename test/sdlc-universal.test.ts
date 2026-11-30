@@ -53,7 +53,7 @@ describe('SDLC universal: definition', () => {
 
   it('gives the approver, the builds, the reviewers, the auditors and finalize the per-project scope', () => {
     const nodes = Object.fromEntries(def.nodes.map((n: any) => [n.id, n]));
-    expect(nodes.gate_scope.depends_on).toEqual(['preflight_b']);
+    expect(nodes.gate_scope).toMatchObject({ merge: 'any', depends_on: ['preflight_gate', 'preflight_b'] });
     for (const id of ['build', 'build_static', 'build_untested', 'lite_fix', 'lite_fix_static', 'lite_fix_untested', 'lite_review_1', 'lite_review_2', 'lite_audit_1', 'lite_audit_2', 'finalize'])
       expect(JSON.stringify(nodes[id].input), id).toContain('nodes.gate_scope.output');
     expect(JSON.stringify(nodes.preflight_decision.payload)).toContain("'scope': nodes.gate_scope.output");
