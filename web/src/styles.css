@@ -569,7 +569,11 @@ a.button.primary { background: var(--accent); border-color: var(--accent); color
 .today-sec > header h2 { font-size: calc(13px * var(--fs, 1)); color: var(--muted); font-weight: 500; }
 /* The overview reads top down: numbers and summary, what needs a person, trends, then runs. */
 .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; margin: 0 0 24px; }
-.action-band { margin: 0 0 24px; padding: 24px 0; border-block: 1px solid var(--line); }
+.action-band { display: flex; flex-direction: column; gap: 16px; margin: 0 0 24px; padding: 24px 0; border-block: 1px solid var(--line); }
+.attention:not([open]) { gap: 0; }
+.attention > summary { cursor: pointer; }
+.attention > summary h2 { display: inline; margin: 0 8px; font-size: calc(13px * var(--fs, 1)); color: var(--muted); font-weight: 500; }
+.attention > a { align-self: flex-start; }
 .to-review { margin-right: auto; background: var(--warn-bg); color: var(--warn); border-radius: 999px; padding: 0 10px; font-size: calc(12px * var(--fs, 1)); font-weight: 600; }
 .today-empty { color: var(--muted); padding: 12px 16px; border: 1px dashed var(--line); border-radius: 8px; }
 .decision-row { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--attention); border-radius: 8px; padding: 12px 16px; display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; box-shadow: var(--shadow); }

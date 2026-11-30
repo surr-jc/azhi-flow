@@ -23,6 +23,7 @@ export function Overview() {
   // Runs paused on an approval already show above, as decisions.
   const decided = new Set(waiting.map((a) => a.run_id));
   const running = (open.data ?? []).filter((r) => !decided.has(r.id));
+  const critical = alerts.data?.filter((a) => a.level === 'critical').length ?? 0;
   const next = d.schedules.find((s) => s.next_occurrence_at);
   return (
     <>
@@ -64,7 +65,7 @@ export function Overview() {
         </div>
       </section>
       {/* What needs a person, set apart from the numbers around it. */}
-      <div className="today action-band">
+      <div className="action-band">
         <section className="today-sec" aria-labelledby="t-decisions">
           <header>
             <h2 id="t-decisions">Waiting for a decision</h2>
@@ -73,10 +74,15 @@ export function Overview() {
           </header>
           {!approvals.data ? <Loading /> : waiting.length ? waiting.slice(0, 4).map((a) => <DecisionRow key={`${a.run_id}/${a.node_id}`} a={a} />) : <p className="today-empty">No run is waiting for a person. New approvals appear here first.</p>}
         </section>
-        <section className="today-sec" aria-labelledby="t-alerts">
-          <header><h2 id="t-alerts">Needs attention</h2><Link to="/ui/alerts" className="small">Alerts and Slack</Link></header>
-          {!alerts.data ? <Loading /> : alerts.data.length ? <div className="card"><AlertList alerts={alerts.data} /></div> : <p className="today-empty">All clear. Nothing needs attention.</p>}
-        </section>
+        {/* Closed until asked for; the summary line still says how many are open, and how many are critical. */}
+        <details className="card attention">
+          <summary>
+            <h2 id="t-alerts">Needs attention</h2>
+            {alerts.data ? alerts.data.length ? <Badge tone={alerts.data.some((a) => a.level === 'critical') ? 'bad' : 'warn'}>{alerts.data.length} open{critical ? `, ${critical} critical` : ''}</Badge> : <Badge tone="ok">all clear</Badge> : null}
+          </summary>
+          {!alerts.data ? <Loading /> : <AlertList alerts={alerts.data} />}
+          <Link to="/ui/alerts" className="small">Alerts and Slack</Link>
+        </details>
       </div>
 
       <Trends o={d} usage={usage.data} />
