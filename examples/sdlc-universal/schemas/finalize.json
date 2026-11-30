@@ -194,6 +194,18 @@
         "type": "integer"
       }
     },
+    "files_outside_plan": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "follow_ups": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
     "plan_files_missing": {
       "type": "array",
       "items": {

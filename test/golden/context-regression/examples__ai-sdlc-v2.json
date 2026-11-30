@@ -39,7 +39,7 @@
     "format": "azhi-plan/1",
     "compiler": "0.1.0",
     "workflowId": "ai-sdlc-v2",
-    "definitionHash": "sha256:59e5039d460a0b2d949bcca2d9075e2269c3293678396614f407c25c2ebba5da",
+    "definitionHash": "sha256:e1a806596ccee5795360b41a1652fa09399cee9dc87dc1d98b0d85ede30b6722",
     "inputsSchema": {
       "type": "object",
       "properties": {
@@ -83,7 +83,8 @@
       "test_command": "node -e \"process.env.AZHI_TEST_DATABASE_URL='pglite://';require('child_process').execSync('npm ci && npm run typecheck && npx vitest run',{stdio:'inherit',env:process.env})\"",
       "lite_max_files": 5,
       "lite_min_confidence": 6,
-      "min_confidence": 80
+      "min_confidence": 80,
+      "max_outside_plan": 2
     },
     "trigger": {
       "manual": true
@@ -1084,6 +1085,10 @@
               "command": "node -e \"process.env.AZHI_TEST_DATABASE_URL='pglite://';require('child_process').execSync('npm ci && npm run typecheck && npx vitest run',{stdio:'inherit',env:process.env})\"",
               "timeout": "15m",
               "attempts": 3
+            },
+            "smoke": {
+              "command": "npm run azhi -- validate examples/ai-sdlc-v2",
+              "timeout": "3m"
             }
           },
           "context": [
@@ -1637,6 +1642,10 @@
               "command": "node -e \"process.env.AZHI_TEST_DATABASE_URL='pglite://';require('child_process').execSync('npm ci && npm run typecheck && npx vitest run',{stdio:'inherit',env:process.env})\"",
               "timeout": "15m",
               "attempts": 3
+            },
+            "smoke": {
+              "command": "npm run azhi -- validate examples/ai-sdlc-v2",
+              "timeout": "3m"
             }
           },
           "input": {
@@ -2031,7 +2040,7 @@
           "entrypoint": "scripts/finalize.py",
           "merge": "any",
           "input": {
-            "map": "{'verification': nodes.mode.output.mode == 'tested' ? 'full' : (nodes.mode.output.mode == 'static' ? 'static' : 'none'), 'strategy': has(nodes.test_strategist) ? nodes.test_strategist.output : null, 'requirements': nodes.plan.output.requirements, 'min_confidence': config.min_confidence, 'ticket': inputs.ticket, 'repo': inputs.repo, 'weight': {'proposed': nodes.weight_proposal.output.route, 'final': 'lite', 'overridden_by': null}, 'design_review': {'by': nodes.design_review.output.by}, 'lite': [{'change': has(nodes.change_1) ? nodes.change_1.output : null, 'verdicts': {'lite': has(nodes.lite_review_1) ? nodes.lite_review_1.output : null}, 'checks': has(nodes.lite_verify_1) ? nodes.lite_verify_1.output.checks : []}, {'change': has(nodes.change_2) ? nodes.change_2.output : null, 'verdicts': {'lite': has(nodes.lite_review_2) ? nodes.lite_review_2.output : null}, 'checks': has(nodes.lite_verify_2) ? nodes.lite_verify_2.output.checks : []}], 'full': []}"
+            "map": "{'verification': nodes.mode.output.mode == 'tested' ? 'full' : (nodes.mode.output.mode == 'static' ? 'static' : 'none'), 'strategy': has(nodes.test_strategist) ? nodes.test_strategist.output : null, 'requirements': nodes.plan.output.requirements, 'min_confidence': config.min_confidence, 'ticket': inputs.ticket, 'repo': inputs.repo, 'planned_files': nodes.plan.output.design.files.map(f, f.path), 'max_outside_plan': config.max_outside_plan, 'weight': {'proposed': nodes.weight_proposal.output.route, 'final': 'lite', 'overridden_by': null}, 'design_review': {'by': nodes.design_review.output.by}, 'lite': [{'change': has(nodes.change_1) ? nodes.change_1.output : null, 'verdicts': {'lite': has(nodes.lite_review_1) ? nodes.lite_review_1.output : null}, 'checks': has(nodes.lite_verify_1) ? nodes.lite_verify_1.output.checks : []}, {'change': has(nodes.change_2) ? nodes.change_2.output : null, 'verdicts': {'lite': has(nodes.lite_review_2) ? nodes.lite_review_2.output : null}, 'checks': has(nodes.lite_verify_2) ? nodes.lite_verify_2.output.checks : []}], 'full': []}"
           },
           "output_schema": "schemas/finalize.json",
           "limits": {
@@ -2099,7 +2108,7 @@
             "cel": "'Push ' + string(nodes.finalize.output.change.stats.files) + ' changed file(s) for ' + nodes.intake.output.key + ' to ' + inputs.repo + ' and open a ' + (nodes.finalize.output.needs_human_attention ? 'draft ' : '') + 'pull request? Tests ' + nodes.finalize.output.change.tests.status + ', review path ' + nodes.weight.output.route + (nodes.finalize.output.needs_human_attention ? ', reviewers still have critical or major findings' : ', reviewers approve') + '.' + (nodes.finalize.output.verification == 'none' ? ' WARNING: UNTESTED - nothing could run, so this opens as a draft.' : (nodes.finalize.output.verification == 'static' ? ' NOTICE: static checks only (typecheck and build) - the tests could not run, so this opens as a draft.' : ''))"
           },
           "payload": {
-            "map": "{'criteria': nodes.finalize.output.criteria, 'criteria_counts': nodes.finalize.output.criteria_counts, 'closes_removed': nodes.finalize.output.closes_removed, 'targeted_tests': nodes.finalize.output.targeted_tests, 'repository': inputs.repo, 'branch': 'azhi/' + nodes.intake.output.key, 'pr_title': nodes.finalize.output.change.pr_title, 'stats': nodes.finalize.output.change.stats, 'diff': nodes.finalize.output.change.diff, 'tests': nodes.finalize.output.change.tests, 'review_path': nodes.weight.output.route, 'fix_rounds_used': nodes.finalize.output.round, 'needs_human_attention': nodes.finalize.output.needs_human_attention, 'verdict': nodes.finalize.output.verdict, 'evidence': nodes.finalize.output.evidence}"
+            "map": "{'criteria': nodes.finalize.output.criteria, 'criteria_counts': nodes.finalize.output.criteria_counts, 'closes_removed': nodes.finalize.output.closes_removed, 'targeted_tests': nodes.finalize.output.targeted_tests, 'repository': inputs.repo, 'branch': 'azhi/' + nodes.intake.output.key, 'pr_title': nodes.finalize.output.change.pr_title, 'stats': nodes.finalize.output.change.stats, 'diff': nodes.finalize.output.change.diff, 'tests': nodes.finalize.output.change.tests, 'review_path': nodes.weight.output.route, 'fix_rounds_used': nodes.finalize.output.round, 'needs_human_attention': nodes.finalize.output.needs_human_attention, 'verdict': nodes.finalize.output.verdict, 'evidence': nodes.finalize.output.evidence, 'files_outside_plan': nodes.finalize.output.files_outside_plan, 'follow_ups': nodes.finalize.output.follow_ups}"
           },
           "expires_in": "24h",
           "on_expiry": "reject"

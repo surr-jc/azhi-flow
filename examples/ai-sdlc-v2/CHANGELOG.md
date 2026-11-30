@@ -1,5 +1,17 @@
 # Changelog
 
+## Smoke run, scope check and follow-ups
+
+- The build and the fix step run `npm run azhi -- validate examples/ai-sdlc-v2` once after the tests pass
+  (`workspace.smoke`). It shows that the CLI starts, not only that it compiles. One failure goes back to the engineer;
+  a failed smoke run flags the pull request and its output is shown.
+- `finalize` gets the plan's files (`planned_files`) and lists changed files outside the plan that the deviations do
+  not explain. More than `config.max_outside_plan` (2) flags the pull request. Test files are not counted.
+- The engineer reports `follow_ups`, problems it saw outside the plan and left alone. The pull request lists them
+  under "Noticed, not done here"; nothing files them.
+- The plan lists `decisions_made` (the planner's own calls, with reasons) next to the open questions, so the design
+  review can overturn one. See docs/smoke-runs.md.
+
 ## Findings and unmet criteria block the pull request
 
 - Findings and unmet criteria now block, not only flag. `finalize` sets `ship: false` and lists `blockers` (also as

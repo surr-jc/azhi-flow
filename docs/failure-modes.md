@@ -53,6 +53,10 @@ writes, a mocked call counts as the receipt.
 Leave `completes_with` off a step that may correctly decide not to write, such as a review that finds nothing to
 post. The plan then labels mode 6 partial for that step.
 
+For coding steps, a passing test command is not the same as a working program. `workspace.smoke` runs the changed
+program once after the tests pass and records the result as evidence (docs/smoke-runs.md). It does not change the
+mode 6 label: it proves only what its command exercises.
+
 ## No-progress detection
 
 Both the built-in model agent (`src/agents/model-agent.ts`) and the gateway bridge used by harness executors

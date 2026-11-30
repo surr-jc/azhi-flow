@@ -12,6 +12,7 @@ interface Options {
   prBody?: string;
   testOutput?: string;
   diff?: string;
+  smoke?: { status: string; command: string; exit_code: number | null; output: string };
 }
 
 function finalize(o: Options = {}) {
@@ -21,6 +22,7 @@ function finalize(o: Options = {}) {
     files: [{ path: 'a.ts', status: 'added', mode: '100644', content: 'x', additions: 1, deletions: 0 }],
     stats: { files: 1, additions: 1, deletions: 0 },
     tests: { status: 'passed', command: 'check', exit_code: 0, attempts: 1, output: o.testOutput ?? '' },
+    ...(o.smoke ? { smoke: o.smoke } : {}),
   };
   const change = { summary: 's', commit_message: 'm', pr_title: 't', pr_body: o.prBody ?? 'Does a thing.\n\nCloses acme/app#28\n', deviations: [], tests_added: [], workspace: ws };
   const verdict = { summary: 'ok', approved: o.approved ?? true, findings: [], prompt_injection_detected: false, ...(o.criteria ? { criteria: o.criteria } : {}) };
@@ -53,12 +55,14 @@ interface Round {
   deviations?: string[];
   paths?: string[];
   audit?: Array<Record<string, unknown>>;
+  followUps?: Array<{ title: string; reason: string; files: string[] }>;
 }
 
 interface Extra {
   verification?: 'full' | 'static' | 'none';
   scope?: unknown;
   plan?: { files: Array<{ path: string; action: string }>; ac_verification: Array<{ criterion: number; how: string; where: string }> };
+  plannedFiles?: string[];
 }
 
 /** Runs finalize over several rounds; `requirements` is what the workflow passes from the plan. */
@@ -73,7 +77,7 @@ function finalizeRounds(rounds: Round[], requirements?: { acceptance_criteria: s
       tests: { status: extra.verification === 'none' ? 'not_run' : 'passed', command: 'check', exit_code: 0, attempts: 1, output: '' },
       ...(r.stepLimit ? { step_limit_reached: true } : {}),
     };
-    const change = { summary: 's', commit_message: 'm', pr_title: 't', pr_body: 'Body\n', deviations: r.deviations ?? [], tests_added: r.testsAdded ?? [], workspace: ws };
+    const change = { summary: 's', commit_message: 'm', pr_title: 't', pr_body: 'Body\n', deviations: r.deviations ?? [], tests_added: r.testsAdded ?? [], follow_ups: r.followUps ?? [], workspace: ws };
     const findings = r.findings ?? [];
     const verdict = r.reviewed === false ? null : { summary: 'ok', approved: findings.length === 0, findings, prompt_injection_detected: false, ...(r.criteria ? { criteria: r.criteria } : {}) };
     return { change, verdicts: { lite: verdict }, checks: r.checks ?? [], ...(r.audit ? { audit: r.audit } : {}) };
@@ -88,6 +92,7 @@ function finalizeRounds(rounds: Round[], requirements?: { acceptance_criteria: s
     ...(requirements ? { requirements } : {}),
     ...(extra.plan ? { plan: extra.plan } : {}),
     ...(extra.scope ? { scope: extra.scope } : {}),
+    ...(extra.plannedFiles ? { planned_files: extra.plannedFiles } : {}),
     lite,
     full: [],
   };
@@ -99,6 +104,20 @@ const critical = { id: 'L1', severity: 'critical', path: 'src/a.ts', line: 7, me
 const confirm = (id: string, confidence = 99) => ({ id, verdict: 'confirmed', confidence, evidence: 'reproduced' });
 
 describe.skipIf(!python)('the AI-SDLC v2 finalize step', () => {
+  it('records a smoke run as evidence, and flags a failed one with its output', () => {
+    const ok = finalize({ smoke: { status: 'passed', command: 'npm run azhi -- --help', exit_code: 0, output: 'Usage' } });
+    expect(ok.evidence.smoke).toEqual({ status: 'passed', command: 'npm run azhi -- --help', exit_code: 0 });
+    expect(ok.evidence_markdown).toContain('- Smoke run (the program started the way a user would run it): passed');
+    expect(ok.needs_human_attention).toBe(false);
+    const bad = finalize({ smoke: { status: 'failed', command: 'node app.js', exit_code: 1, output: 'TypeError: x is not a function' } });
+    expect(bad.ship).toBe(true);
+    expect(bad.needs_human_attention).toBe(true);
+    expect(bad.change.smoke.status).toBe('failed');
+    expect(bad.evidence_markdown).toContain('### Smoke run failed');
+    expect(bad.evidence_markdown).toContain('TypeError: x is not a function');
+    expect(finalize().evidence.smoke).toBeNull();
+  });
+
   it('survives non-ASCII text in the diff and the files (smart quotes, dashes, emoji)', () => {
     const text = '+ say “hello” — done \u{1F49D}\n';
     const r = finalize({ diff: text });
@@ -288,6 +307,34 @@ describe.skipIf(!python)('the AI-SDLC v2 finalize step', () => {
       expect(explained.ship).toBe(true);
       expect(explained.needs_human_attention).toBe(true);
       expect(explained.plan_files_missing).toEqual(['test/a.test.ts']);
+    });
+
+    it('lists changed files outside the plan, ignores tests and explained files, and flags only past the limit', () => {
+      const paths = ['src/a.ts', 'test/a.test.ts', 'src/extra.ts', 'src/b.spec.ts'];
+      const one = finalizeRounds([{ criteria: both('test_passed'), paths, testsAdded: ['t - covers AC1, AC2'] }], reqs, { plan: plan() });
+      expect(one.files_outside_plan).toEqual(['src/extra.ts']);
+      expect(one.ship).toBe(true);
+      expect(one.needs_human_attention).toBe(false);
+      expect(one.evidence_markdown).toContain('### Files changed outside the plan');
+      const explained = finalizeRounds([{ criteria: both('test_passed'), paths, testsAdded: ['t - covers AC1, AC2'], deviations: ['src/extra.ts: the export had to move'] }], reqs, { plan: plan() });
+      expect(explained.files_outside_plan).toEqual([]);
+      const wide = finalizeRounds([{ criteria: both('test_passed'), paths: [...paths, 'src/c.ts', 'src/d.ts'], testsAdded: ['t - covers AC1, AC2'] }], reqs, { plan: plan() });
+      expect(wide.files_outside_plan).toEqual(['src/extra.ts', 'src/c.ts', 'src/d.ts']);
+      expect(wide.ship).toBe(true);
+      expect(wide.needs_human_attention).toBe(true);
+    });
+
+    it("checks scope from planned_files alone, without the plan's test rules, and lists follow-ups as not done here", () => {
+      const followUps = [{ title: 'Old retry | loop', reason: 'never backs off', files: ['src/retry.ts'] }];
+      const r = finalizeRounds([{ criteria: [met], paths: ['src/a.ts', 'src/x.ts'], followUps }], { acceptance_criteria: ['A'] }, { plannedFiles: ['src/a.ts'] });
+      expect(r.ship).toBe(true);
+      expect(r.files_outside_plan).toEqual(['src/x.ts']);
+      expect(r.follow_ups).toHaveLength(1);
+      expect(r.evidence_markdown).toContain('### Noticed, not done here');
+      expect(r.evidence_markdown).toContain('- Old retry \\| loop: never backs off (`src/retry.ts`)');
+      const none = finalizeRounds([{ criteria: [met], paths: ['src/a.ts', 'src/x.ts'] }], { acceptance_criteria: ['A'] });
+      expect(none.files_outside_plan).toEqual([]);
+      expect(none.evidence_markdown).not.toContain('Noticed, not done here');
     });
 
     it('blocks a criterion that needs an automated test and has none, unless it is waived or not automatable', () => {

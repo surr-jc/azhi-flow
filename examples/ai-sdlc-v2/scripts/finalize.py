@@ -15,6 +15,11 @@ that did not judge every acceptance criterion of the requirements, a build that 
 workflow passes the plan) a planned file that was not changed and not explained, or an acceptance criterion that
 needs an automated test and has none.
 
+Scope: a changed file that is not in the plan (the plan's `files`, or `planned_files` when the workflow passes only
+those) and not named in the deviations is listed as outside the plan; test files are not counted. More than
+`max_outside_plan` (default 2) such files flags the change for a person. The engineer's `follow_ups` (problems it
+noticed and left alone) are listed in the pull request as not done here; nothing files them automatically.
+
 When the workflow runs the criteria audit (an `audit` list per round: for each criterion the reviewer rated met, whether
 an independent auditor could trace an input to every outcome it names), a "met" survives only if the audit says
 `holds` with at least one traced outcome at the minimum confidence. A confirmed counterexample makes the criterion
@@ -174,6 +179,25 @@ if _plan:
     total = len(expected) or len(criteria)
     untested_acs = [i for i in range(1, total + 1) if _how.get(i, "automated_test") == "automated_test" and i not in covered and i not in waived]
 
+# The smoke command's run, when the step has one: the changed program run once after the tests passed.
+smoke = ws.get("smoke") if isinstance(ws.get("smoke"), dict) else None
+
+def cell(text, limit=300):
+    t = " ".join(str(text).split()).replace("|", "\\|")
+    return t if len(t) <= limit else t[: limit - 3] + "..."
+
+
+# Scope drift: changed files the plan did not name and the deviations do not explain. Tests are expected extras.
+_planned = _plan.get("files") if _plan else data.get("planned_files")
+outside_plan = []
+if isinstance(_planned, list) and _planned:
+    _names = {(f.get("path") if isinstance(f, dict) else f) for f in _planned}
+    _dev_text = "\n".join(change.get("deviations") or [])
+    _is_test = lambda p: bool(re.search(r"(^|/)(tests?|__tests__|spec)/|[._-](test|spec)\.[^/]+$", p))
+    outside_plan = [f["path"] for f in files if f["path"] not in _names and not _is_test(f["path"]) and f["path"] not in _dev_text]
+too_wide = len(outside_plan) > int(data.get("max_outside_plan", 2))
+follow_ups = [x for x in (change.get("follow_ups") or []) if isinstance(x, dict) and x.get("title")][:10]
+
 # Which projects could be verified here. A changed file inside a project nothing could run is not backed by any check.
 scope = data.get("scope") if isinstance(data.get("scope"), dict) and data["scope"].get("known") else None
 unverified_files = []
@@ -201,7 +225,7 @@ if plan_unexplained:
 if untested_acs:
     blockers.append("no test covers " + ", ".join(f"AC{i}" for i in untested_acs) + " (no `covers AC<n>` entry in tests_added and no waiver in the deviations)")
 ship = (tests_passed or untested) and len(files) > 0 and not blockers
-flagged = (not approved) or untested or static or incomplete or step_limit or bool(plan_missing) or bool(capped) or bool(audit_unconfirmed) or bool(unverified_files)
+flagged = (not approved) or untested or static or incomplete or step_limit or bool(plan_missing) or bool(capped) or bool(audit_unconfirmed) or bool(unverified_files) or too_wide or bool(smoke and smoke.get("status") == "failed")
 strategy = data.get("strategy") or {}
 
 # A pull request that closes its ticket on merge must be one that finishes it: otherwise the closing keyword
@@ -227,12 +251,15 @@ record = {
     "blockers": blockers,
     "step_limit_reached": step_limit,
     "plan_files_missing": plan_missing,
+    "files_outside_plan": outside_plan,
+    "follow_ups": len(follow_ups),
     "criteria_without_test": untested_acs,
     "criteria_capped": capped,
     "verification_scope": scope,
     "files_in_unverified_projects": unverified_files,
     "criteria_audit": {"enabled": audit_on, "refuted": audit_refuted, "unconfirmed": audit_unconfirmed},
     "tests": {k: tests.get(k) for k in ("status", "command", "exit_code", "attempts")},
+    "smoke": {k: smoke.get(k) for k in ("status", "command", "exit_code")} if smoke else None,
     "verification": verification,
     "coverage": strategy or None,
     "criteria": criteria,
@@ -250,6 +277,7 @@ lines = ["## Evidence record", "",
          f"- Weight: **{weight['final']}** (proposed {weight['proposed']}" + (f", overridden by {weight['overridden_by']}" if weight.get("overridden_by") else "") + ")",
          f"- Fix rounds used: {index}",
          f"- Tests: {tests.get('status')} (`{tests.get('command')}`, attempt {tests.get('attempts')})",
+         *([f"- Smoke run (the program started the way a user would run it): {smoke.get('status')} (`{cell(smoke.get('command', ''), 200)}`, exit {smoke.get('exit_code')})"] if smoke else []),
          *([f"- New or changed test files run: {targeted['result']} ({targeted['files']} file(s))"] if targeted else []),
          *([f"- Acceptance criteria: {crit_counts['met']} of {len(criteria)} met" + "".join(f", {crit_counts[k]} {k}" for k in ("partial", "unmet", "unverifiable") if crit_counts[k])] if criteria else []),
          *(["- Closing keyword replaced by `Refs`: this change does not finish the ticket, so merging it will not close it"] if closes_removed else []),
@@ -260,11 +288,6 @@ lines = ["## Evidence record", "",
          f"- Record SHA-256: `{record['record_sha256']}`",
          "", "This is a digest of what was reviewed and tested, not a signature.", "",
          "<details><summary>Record</summary>", "", "```json", json.dumps(record, indent=2, sort_keys=True), "```", "</details>"]
-def cell(text, limit=300):
-    t = " ".join(str(text).split()).replace("|", "\\|")
-    return t if len(t) <= limit else t[: limit - 3] + "..."
-
-
 # Reviewer text is model output about untrusted code: it goes into the pull request as table cells and list items only.
 detail = []
 if blockers:
@@ -290,6 +313,13 @@ if unverified_files:
     detail += ["### Changed files in projects that could not be verified here", "", "No test or build backed these; read them with that in mind.", ""] + [f"- `{x}`" for x in unverified_files[:30]] + (["- ..."] if len(unverified_files) > 30 else []) + [""]
 if plan_missing:
     detail += ["### Planned files that were not changed", ""] + [f"- `{x}`" + ("" if x in plan_unexplained else " (explained in the deviations)") for x in plan_missing] + [""]
+if outside_plan:
+    detail += ["### Files changed outside the plan", "", "Not in the approved plan and not explained in the deviations" + (" (more than the plan allows, so a person should look)" if too_wide else "") + ".", ""] + [f"- `{cell(x, 200)}`" for x in outside_plan[:30]] + (["- ..."] if len(outside_plan) > 30 else []) + [""]
+if follow_ups:
+    detail += ["### Noticed, not done here", "", "Problems the engineer saw outside this change and left alone. File them separately if they matter.", ""]
+    detail += [f"- {cell(x['title'], 200)}: {cell(x.get('reason', ''))}" + (" (" + ", ".join(f"`{cell(p, 120)}`" for p in (x.get("files") or [])[:5]) + ")" if x.get("files") else "") for x in follow_ups] + [""]
+if smoke and smoke.get("status") == "failed":
+    detail += ["### Smoke run failed", "", "The tests passed but the program did not run cleanly. Last output (from the repository):", "", "```", (smoke.get("output") or "")[-1500:].replace("```", "` ` `"), "```", ""]
 if detail:
     at = lines.index("<details><summary>Record</summary>")
     lines = lines[:at] + detail + lines[at:]
@@ -306,7 +336,7 @@ if static:
              + (f" The new or changed test files were also run and {targeted['result']}." if targeted else " No test was run.")
              + cov + " Run the tests before merging.", ""] + lines
 if flagged and not ((untested or static) and approved):
-    lines = ["> **Needs human attention:** reviewers still have critical or major findings after the last fix round, findings the verifier could not settle, acceptance criteria that are not met, or a build that ran out of steps.", ""] + lines
+    lines = ["> **Needs human attention:** reviewers still have critical or major findings after the last fix round, findings the verifier could not settle, acceptance criteria that are not met, a build that ran out of steps, or files changed outside the plan.", ""] + lines
 
 title = change["pr_title"]
 if untested and "[untested]" not in title:
@@ -337,6 +367,7 @@ out = {
         "diff": ws.get("diff", ""),
         "stats": ws.get("stats") or {"files": len(files), "additions": 0, "deletions": 0},
         "tests": {k: tests[k] for k in ("status", "command", "exit_code", "attempts") if k in tests},
+        **({"smoke": {k: smoke.get(k) for k in ("status", "command", "exit_code")}} if smoke else {}),
     },
     "verdict": {"approved": approved, "counts": counts, "reviewers": reviewers, "findings": findings, "dropped": dropped, "unverified": unverified, "prompt_injection_detected": injection},
     "evidence": record,
@@ -347,6 +378,8 @@ out = {
     "files_in_unverified_projects": unverified_files,
     "criteria_audit": {"enabled": audit_on, "refuted": audit_refuted, "unconfirmed": audit_unconfirmed},
     "plan_files_missing": plan_missing,
+    "files_outside_plan": outside_plan,
+    "follow_ups": follow_ups,
     "targeted_tests": targeted,
     "closes_removed": closes_removed,
     "evidence_markdown": "\n".join(lines),

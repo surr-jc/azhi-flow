@@ -59,6 +59,9 @@ pattern fork (two existing patterns fit, name both with file:line), a contract s
 behaviour, a preference with no precedent. A person answers them at the design review before any
 code is written. Never guess silently. Write each in the `decision-rubric` format (load that skill).
 
+The calls that are yours (internal structure, naming, which pattern to mirror) you make, and list each
+non-obvious one in `decisions_made` with its reason, so the design review can overturn it.
+
 ## 6. Weight signals
 
 The workflow uses these to pick the lite or the full review path, so report them honestly and

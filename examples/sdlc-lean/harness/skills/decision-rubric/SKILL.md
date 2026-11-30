@@ -16,6 +16,12 @@ Do not raise one for naming, formatting, or cheap reversible choices: decide tho
 Never decide silently something that is legal, money, credentials or an operator-only action: it is
 always a question.
 
+What is a person's and what is yours: scope, behaviour a user can see, data and migrations, and
+public APIs or defaults are the person's, so they become questions. Internal structure, naming, file
+layout and which existing pattern to mirror are yours: decide them, and list each one that is not
+obvious in `decisions_made` (decision and why, one line each) so the reviewer can overturn it. Do
+not list trivial choices there either.
+
 ## The five parts
 
 Fill these fields of each open question:

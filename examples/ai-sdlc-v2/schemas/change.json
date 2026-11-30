@@ -9,8 +9,9 @@
     "tasks_done": {"type": "array", "items": {"type": "string"}},
     "tests_added": {"type": "array", "items": {"type": "string"}},
     "deviations": {"type": "array", "items": {"type": "string"}},
+    "follow_ups": {"type": "array", "maxItems": 10, "description": "Problems noticed outside the approved plan and left alone: one entry each, not fixed in this change. Do not search for them.", "items": {"type": "object", "properties": {"title": {"type": "string", "maxLength": 200}, "reason": {"type": "string", "maxLength": 500}, "files": {"type": "array", "maxItems": 10, "items": {"type": "string", "maxLength": 300}}}, "required": ["title", "reason", "files"], "additionalProperties": false}},
     "risks": {"type": "array", "items": {"type": "string"}}
   },
-  "required": ["summary", "commit_message", "pr_title", "pr_body", "tasks_done", "tests_added", "deviations", "risks"],
+  "required": ["summary", "commit_message", "pr_title", "pr_body", "tasks_done", "tests_added", "deviations", "follow_ups", "risks"],
   "additionalProperties": false
 }

@@ -38,6 +38,14 @@
         "type": "string"
       }
     },
+    "follow_ups": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "Problems noticed outside the approved plan and left alone.",
+      "items": {
+        "type": "object"
+      }
+    },
     "risks": {
       "type": "array",
       "items": {

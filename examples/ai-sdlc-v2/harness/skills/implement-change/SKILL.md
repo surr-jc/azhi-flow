@@ -39,6 +39,9 @@ For each task, in order:
   you see there.
 - Make the change with edit (or write for a new file). Keep edits minimal and on plan: no unrelated
   refactors, renames or reformatting, no unplanned extras.
+- Change only the files the plan names. If you notice a bug or a smell elsewhere, do not fix it:
+  add it to `follow_ups` (title, why it matters, files) and carry on. Do not go looking for these.
+  A file outside the plan that the change truly needs is a deviation, with its reason.
 - After each file, re-read the edited region: syntax, imports from the right files, types, and every
   caller of anything whose signature changed (grep for its name).
 
@@ -71,3 +74,4 @@ Re-read every file you changed against the acceptance criteria and the non-goals
   `Closes owner/name#N` with the ticket key.
 - `tasks_done`, `tests_added` (test names), `deviations` (what changed versus the plan and why, or
   empty), `risks`.
+- `follow_ups`: problems you noticed outside the plan and left alone (at most 10), or empty.

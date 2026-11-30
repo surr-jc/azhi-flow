@@ -47,6 +47,8 @@ config:
   lite_max_files: 5
   lite_min_confidence: 6
   min_confidence: 80
+  # Changed non-test files outside the plan before the pull request is flagged for a person.
+  max_outside_plan: 2
 # Written once, used by several steps (see docs/context-sharing.md). Every value here comes from a step that
 # the steps using it already wait on, so a bundle never makes a step wait on something new.
 contexts:
@@ -460,6 +462,10 @@ nodes:
           && npm run typecheck && npx vitest run',{stdio:'inherit',env:process.env})"
         timeout: 15m
         attempts: 3
+      # Runs the CLI from source the way a user would, once the tests pass: evidence that the program starts.
+      smoke:
+        command: npm run azhi -- validate examples/ai-sdlc-v2
+        timeout: 3m
     context: [delivery_brief]
     output_schema: schemas/change.json
     timeout: 60m
@@ -622,6 +628,10 @@ nodes:
           && npm run typecheck && npx vitest run',{stdio:'inherit',env:process.env})"
         timeout: 15m
         attempts: 3
+      # Runs the CLI from source the way a user would, once the tests pass: evidence that the program starts.
+      smoke:
+        command: npm run azhi -- validate examples/ai-sdlc-v2
+        timeout: 3m
     input:
       map: "{'environment': {'tests_unavailable': nodes.mode.output.mode != 'tested', 'verification':
         nodes.mode.output.mode == 'tested' ? 'full' : (nodes.mode.output.mode == 'static' ? 'static'
@@ -784,7 +794,8 @@ nodes:
         'static' ? 'static' : 'none'), 'strategy': has(nodes.test_strategist) ?
         nodes.test_strategist.output : null, 'requirements':
         nodes.plan.output.requirements, 'min_confidence': config.min_confidence, 'ticket':
-        inputs.ticket, 'repo': inputs.repo, 'weight': {'proposed':
+        inputs.ticket, 'repo': inputs.repo, 'planned_files': nodes.plan.output.design.files.map(f,
+        f.path), 'max_outside_plan': config.max_outside_plan, 'weight': {'proposed':
         nodes.weight_proposal.output.route, 'final': 'lite', 'overridden_by': null},
         'design_review': {'by': nodes.design_review.output.by}, 'lite': [{'change':
         has(nodes.change_1) ? nodes.change_1.output : null, 'verdicts': {'lite':
@@ -831,7 +842,8 @@ nodes:
         nodes.finalize.output.change.tests, 'review_path': nodes.weight.output.route,
         'fix_rounds_used': nodes.finalize.output.round, 'needs_human_attention':
         nodes.finalize.output.needs_human_attention, 'verdict': nodes.finalize.output.verdict,
-        'evidence': nodes.finalize.output.evidence}"
+        'evidence': nodes.finalize.output.evidence, 'files_outside_plan':
+        nodes.finalize.output.files_outside_plan, 'follow_ups': nodes.finalize.output.follow_ups}"
     expires_in: 24h
     on_expiry: reject
   - id: push_branch

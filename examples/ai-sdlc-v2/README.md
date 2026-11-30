@@ -58,6 +58,11 @@ whose reviewers still have critical or major findings, or whose acceptance crite
 
 A draft's `Closes #N` is rewritten to `Refs #N`, so merging it cannot close a ticket it does not finish.
 
+After the tests pass, a smoke run starts the CLI once (`npm run azhi -- validate examples/ai-sdlc-v2`); its result is
+in the evidence record. The pull request also lists changed files outside the approved plan and the problems the
+engineer noticed but left alone ("Noticed, not done here"). A failed smoke run, or more than two unplanned files,
+makes it a draft. See [docs/smoke-runs.md](../../docs/smoke-runs.md).
+
 ## Known limits
 
 - One fix round. Several findings of the same kind can survive it; the pull request lists them.
