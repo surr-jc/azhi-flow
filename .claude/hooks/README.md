@@ -11,7 +11,7 @@ A hook is the one the agent never chooses: it fires automatically on a lifecycle
 
 | File | Event | What it does | Can it block? |
 |---|---|---|---|
-| `pre_tool_use.py` | **PreToolUse** | Blocks reading/writing/searching a real env file (committed `.env.example` templates are allowed) and blocks `rm -rf`. Prints the reason to stderr and `exit(2)` → the tool is stopped and the agent is told why, so it adapts. | **Yes** — this is the guarantee |
+| `pre_tool_use.py` | **PreToolUse** | Blocks reading/writing/searching a real env file (committed `.env.example` templates are allowed), blocks `rm -rf`, and blocks `gh pr merge`, `gh pr/issue close`, force-push and `git commit`/`push` on `main`. Prints the reason to stderr and `exit(2)` → the tool is stopped and the agent is told why, so it adapts. | **Yes** — this is the guarantee |
 | `post_tool_use.py` | **PostToolUse** | Appends every tool call to `logs/post_tool_use.json` — a full audit trail of what the agent did. | No — the tool already ran; observe only |
 
 That split *is* the mental model: **pre = gate, post = log.** This is deliberately the whole hooks layer this
@@ -57,14 +57,22 @@ already have a `settings.json`, merge the `hooks` block in rather than overwriti
 ask the agent to read your env file          -> blocked (exit 2, reason handed back)
 ask it to read a committed .env.example       -> allowed
 ask it to run `rm -rf ...`                    -> blocked
+ask it to run `gh pr merge 1`                 -> blocked
+ask it to run `gh pr close 1` / `gh issue close 1` -> blocked
+ask it to run `git push -f` / `--force` / `--force-with-lease` / `+branch` -> blocked
+ask it to `git commit` or `git push` while on `main` -> blocked
+ask it to run `git status` / `git push origin dev`  -> allowed
 any normal command                            -> allowed, and logged to logs/post_tool_use.json
 ```
 
 You can also test a hook directly, without the agent:
 
 ```bash
-echo '{"tool_name":"Read","tool_input":{"file_path":".env"}}' | uv run .claude/hooks/pre_tool_use.py; echo "exit=$?"
+echo '{"tool_name":"Read","tool_input":{"file_path":".env"}}' | python .claude/hooks/pre_tool_use.py; echo "exit=$?"
+echo '{"tool_name":"Bash","tool_input":{"command":"git push -f origin dev"}}' | python .claude/hooks/pre_tool_use.py; echo "exit=$?"
 ```
+
+The `main` check asks git for the current branch in the payload's `cwd` (or `git -C <path>`).
 
 `exit=2` means the guard fired.
 

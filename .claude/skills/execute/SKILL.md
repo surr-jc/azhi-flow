@@ -61,6 +61,8 @@ If any command fails:
 - Re-run the command
 - Continue only when it passes
 
+For a user-visible change (`web/`, API, CLI) or a "deep" blast radius, run the `try-it` skill and save its evidence.
+
 ### 5. Final Verification
 
 Before completing:

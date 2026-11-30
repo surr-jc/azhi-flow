@@ -76,8 +76,16 @@ For each changed file or new file, analyze for:
    - Logging standards
    - Testing standards
 
+## Gap Review (fresh context)
+
+If a plan exists for this change (`.claude/plans/<KEY>-*.md` or the one the user names), delegate the
+plan-vs-change check to the `reviewer` agent: pass it the plan path and the ticket path, nothing from
+this session. Include its gap lines verbatim in the report under **Gaps**; this skill keeps the bug,
+security and standards review.
+
 ## Verify Issues Are Real
 
+- For a user-visible change with no `.claude/work/<KEY>/evidence/`, run the `try-it` skill first.
 - Run specific tests for issues found
 - Confirm type errors are legitimate
 - Validate security concerns with context
@@ -93,6 +101,8 @@ Save a new file to `.claude/code-reviews/[appropriate-name].md`
 - Files Deleted: 0
 - New lines: 0
 - Deleted lines: 0
+
+**Gaps** (from the `reviewer` agent, verbatim; "no plan" if none was found)
 
 **For each issue found:**
 

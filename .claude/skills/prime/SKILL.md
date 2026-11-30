@@ -18,9 +18,11 @@ Build comprehensive understanding of the codebase by analyzing structure, docume
 Accepts optional arguments: `[ticket] [confluence-page-ids]`, where `ticket` is a Jira key, a GitHub
 issue (`owner/repo#N`, `#N` or URL), or `.claude/work/<KEY>/ticket.json` when intake already ran.
 
+- If `.claude/work/<KEY>/handoff.md` (or `.claude/work/handoff.md` with no key) exists, read it first:
+  it is where the last session stopped. Start from its "Next" and do not retry what "Tried" lists.
 - If `.claude/work/<KEY>/ticket.json` exists, read it and `context.md`. Do not fetch again.
 - Otherwise run the `intake` skill with the same arguments; it handles Jira, GitHub and Confluence.
-- No arguments: skip this step.
+- No arguments: read `.claude/work/handoff.md` if present, otherwise skip this step.
 
 Summarize the ticket in three lines before continuing.
 

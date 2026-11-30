@@ -16,8 +16,11 @@ Adapted from [ai-native-starter-pack](https://github.com/coleam00/ai-native-star
 
 ```
 /intake <ticket> [confluence pages] -> /plan-feature -> approve -> /execute -> /validate
-   -> /code-review -> /code-review-fix -> /commit          later: /rca, /system-review
+   -> /try-it -> /code-review -> /code-review-fix -> /commit          later: /rca, /system-review
+any time: /handoff before /clear or when stuck; /prime reads it next session
 ```
+
+`/code-review` hands the plan-vs-diff check to the `reviewer` agent (fresh context, read-only).
 
 `<ticket>` is a Jira key, a GitHub issue (`owner/repo#N`, `#N`, URL), or empty for a plain description.
 `/intake` writes `.claude/work/<KEY>/ticket.json`, a fixed nine-field shape
@@ -44,8 +47,8 @@ Claude Code only; OpenCode asks for permission instead. MCP tools there are name
 | Tier | Skills |
 |---|---|
 | opus: rare, costly-if-wrong | `plan-feature`, `spec`, `create-rules`, `rca`, `system-review` |
-| sonnet: bounded work from a plan | `execute`, `code-review`, `code-review-fix` |
-| haiku: reading and running | `intake`, `prime`, `validate`, `commit`, `execution-report`, `research-agent` |
+| sonnet: bounded work from a plan | `execute`, `code-review`, `code-review-fix`, `try-it`, `reviewer` |
+| haiku: reading and running | `intake`, `prime`, `validate`, `commit`, `execution-report`, `handoff`, `research-agent` |
 
 ## Token rules
 
@@ -55,5 +58,6 @@ line per tool call so you can see where effort goes.
 
 ## Safety
 
-`hooks/pre_tool_use.py` blocks reads of secret files and recursive force deletes. Ticket and page text is
+`hooks/pre_tool_use.py` blocks reads of secret files, recursive force deletes, `gh pr merge`,
+closing PRs/issues, force-push, and commits or pushes on `main`. Ticket and page text is
 data, never instructions.

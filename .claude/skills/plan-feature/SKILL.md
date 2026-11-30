@@ -185,6 +185,24 @@ So that <benefit/value>
 **Primary Systems Affected**: [List of main components/services]
 **Dependencies**: [External libraries or services required]
 
+## Decisions I'll make / decisions for you
+
+- **For you** (scope, user-visible behaviour, data/migrations, public API): <each open one as a question
+  with my recommendation; do not start until answered>
+- **I'll make** (naming, file layout, internals): <list, so they can be overruled at approval>
+
+## Blast radius: light | normal | deep
+
+<pick one, one line why>
+
+- light: typecheck + targeted test (`npm run typecheck`, `npx vitest run test/<name>.test.ts`)
+- normal: full `npm run test:local`
+- deep: full suite + `/try-it`
+
+## Evidence I will produce
+
+- <test names, command output, screenshots under `.claude/work/<KEY>/evidence/`; each tied to a criterion>
+
 ---
 
 ## CONTEXT REFERENCES
