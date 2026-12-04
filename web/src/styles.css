@@ -2231,7 +2231,9 @@ th.r .rt-sort { flex-direction: row-reverse; }
 .rt-ib { position: relative; display: grid; place-items: center; width: 28px; height: 28px; min-height: 0; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--muted); }
 .rt-ib:hover:not(:disabled) { background: var(--idle-bg); color: var(--ink); text-decoration: none; }
 .rt-ib.danger:hover:not(:disabled) { background: var(--bad-bg); color: var(--bad); }
-.rt-ib[data-tip]:hover::after, .rt-ib[data-tip]:focus-visible::after { content: attr(data-tip); position: absolute; z-index: 3; right: 0; bottom: calc(100% + 6px); padding: 4px 8px; border-radius: 4px; background: var(--ink); color: var(--panel); font-size: calc(12px * var(--fs, 1)); font-weight: 500; white-space: nowrap; pointer-events: none; }
+/* The shared [data-tip] tooltip, shown above: the table frame clips anything below its last row. */
+.rt-ib[data-tip]::before { top: auto; bottom: calc(100% + 6px); }
+.rt-acts > .rt-ib:last-child::before { left: auto; right: 0; transform: none; }
 
 .rt-empty-row:hover { background: none; }
 .rt-empty { padding: 48px 16px; text-align: center; }
