@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -73,6 +73,18 @@ describe('run list and its counts', () => {
     expect(byCost[0]!.id).toBe('run_live');
     const page2 = await listRuns(ctx, WS, { limit: 2, offset: 2, top_level: true });
     expect(page2.map((r) => r.id)).toEqual(['run_slow', 'run_ok3']);
+  });
+
+  it('relabels only api runs recorded as started from Slack', async () => {
+    await run('run_slack', 'succeeded', 3, 2);
+    await run('run_slack_test', 'succeeded', 3, 2);
+    await q(`UPDATE runs SET trigger='test' WHERE id='run_slack_test'`);
+    for (const id of ['run_slack', 'run_slack_test']) await q(`INSERT INTO slack_run_threads(run_id, workspace_id, channel, requested_by, slack_user_id) VALUES ($1,$2,'C1','u','U1')`, [id, WS]);
+    await q(readFileSync('migrations/0018_slack_run_trigger.sql', 'utf8'));
+    const t = Object.fromEntries((await q(`SELECT id, trigger FROM runs WHERE id IN ('run_slack','run_slack_test','run_live')`)).rows.map((r) => [r.id, r.trigger]));
+    expect(t).toEqual({ run_slack: 'slack', run_slack_test: 'test', run_live: 'api' });
+    await q(`DELETE FROM slack_run_threads`);
+    await q(`DELETE FROM runs WHERE id IN ('run_slack','run_slack_test')`);
   });
 
   it('counts runs by state for the same filters, and gives a typical duration', async () => {
