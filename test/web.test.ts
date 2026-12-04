@@ -288,7 +288,9 @@ describe.skipIf(!up)('mission control', () => {
     await page.waitForURL(/q=needle/);
     await page.getByRole('cell', { name: /needle-team/ }).waitFor();
     expect(await page.locator('tbody tr').count()).toBe(1);
+    expect(await h.api.get<any>('/v1/runs/stats?q=needle')).toMatchObject({ total: 1 });
     const today = new Date().toLocaleDateString('en-CA');
+    await page.getByLabel('Time range').selectOption('custom');
     await page.getByLabel('From').fill(today);
     await page.getByRole('cell', { name: /needle-team/ }).waitFor();
     await page.getByLabel('To', { exact: true }).fill('2020-01-01');

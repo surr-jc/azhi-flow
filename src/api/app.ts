@@ -18,7 +18,7 @@ import { MODEL_PROVIDERS } from '../agents/profile.js';
 import { EXECUTORS } from '../executors/capabilities.js';
 import { preflight, probesFor } from '../plan/preflight.js';
 import { checkRepoAccess, type GithubConfig } from '../gateway/tools/github.js';
-import { getRunDetail, listRuns, requestCancel, resumeRun, runEvents } from '../server/runs.js';
+import { getRunDetail, listRuns, requestCancel, resumeRun, runEvents, runStats } from '../server/runs.js';
 import { modelDefaultsBody, startRun, startRunBody } from '../server/start-run.js';
 import { readTranscript, redactor, writeTranscript } from '../agents/transcript.js';
 import { listSecrets, resolveSecret, setSecret } from '../server/secrets.js';
@@ -342,22 +342,34 @@ export function buildApi({ ctx, temporal, interpreterBuild, logger = false, log 
     return reply.status(202).send({ run_id: r.runId });
   });
 
+  const runFilter = z.object({
+    workflow: z.string().optional(),
+    before: z.string().datetime({ offset: true }).optional(),
+    since: z.string().datetime({ offset: true }).optional(),
+    // Text found in the run's inputs, or the start of its id.
+    q: z.string().trim().min(1).max(200).optional(),
+    // Leave out subworkflow runs; they show inside their parent's run page.
+    top_level: z.enum(['true', 'false']).optional(),
+  });
+
   app.get('/v1/runs', async (req) => {
     const p = user(req);
-    const q = z
-      .object({
+    const q = runFilter
+      .extend({
         limit: z.coerce.number().int().min(1).max(200).default(20),
+        offset: z.coerce.number().int().min(0).max(100_000).optional(),
         state: z.string().optional(),
-        workflow: z.string().optional(),
-        before: z.string().datetime({ offset: true }).optional(),
-        since: z.string().datetime({ offset: true }).optional(),
-        // Text found in the run's inputs, or the start of its id.
-        q: z.string().trim().min(1).max(200).optional(),
-        // Leave out subworkflow runs; they show inside their parent's run page.
-        top_level: z.enum(['true', 'false']).optional(),
+        sort: z.enum(['created', 'duration', 'cost']).optional(),
+        order: z.enum(['asc', 'desc']).optional(),
       })
       .parse(req.query);
     return listRuns(ctx, p.workspaceId, { ...q, state: q.state?.split(','), top_level: q.top_level === 'true' });
+  });
+
+  app.get('/v1/runs/stats', async (req) => {
+    const p = user(req);
+    const q = runFilter.parse(req.query);
+    return runStats(ctx, p.workspaceId, { ...q, top_level: q.top_level === 'true' });
   });
 
   app.get('/v1/runs/:id', async (req) => {

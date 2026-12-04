@@ -1,230 +1,335 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { nodeStates } from '../components/WorkflowCanvas';
-import { api, atLeast, TERMINAL, type Overview, type RunRow, type WorkflowSummary } from '../api';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { api, atLeast, TERMINAL, type Overview, type RunRow, type RunStats, type WorkflowSummary } from '../api';
 import { useMe } from '../App';
-import { useRoute } from '../router';
-import { Link } from '../router';
-import { ago, Badge, ErrorNote, Loading, money, num, PageHead, Panel, RunLink, StateBadge, useConfirm, when } from '../ui';
-import { duration } from './Overview';
-
-/** One quiet line of system state. Zeros stay grey; only counts that need a person get colour. */
-function StatusBar({ o, active }: { o: Overview; active: string }) {
-  const day = o.last_24h;
-  const running = (o.open.running ?? 0) + (o.open.queued ?? 0);
-  const failed = (day.failed ?? 0) + (day.delivery_failed ?? 0) + (day.expired ?? 0);
-  const items = [
-    { key: 'running,queued', label: 'running', n: running, tone: 'run', to: '/ui/runs?state=running,queued' },
-    { key: 'waiting', label: 'waiting', n: o.open.waiting ?? 0, tone: 'warn', to: '/ui/runs?state=waiting' },
-    { key: 'approvals', label: 'need you', n: o.approvals.mine, tone: 'warn', to: '/ui/approvals' },
-    { key: 'succeeded', label: 'succeeded', n: day.succeeded ?? 0, tone: 'ok', to: '/ui/runs?state=succeeded' },
-    { key: 'failed,delivery_failed,expired', label: 'failed', n: failed, tone: 'bad', to: '/ui/runs?state=failed,delivery_failed,expired' },
-  ];
-  return (
-    <nav className="status-bar" aria-label="System status">
-      {items.map((i) => (
-        <Link key={i.key} to={i.to} className={`status-item${i.n ? ` ${i.tone}` : ''}${active === i.key ? ' active' : ''}`} aria-current={active === i.key ? 'true' : undefined}>
-          <b>{num(i.n)}</b> {i.label}
-        </Link>
-      ))}
-      <span className="status-note">last 24 hours</span>
-      <Link to="/ui/workers" className={`status-aside${o.workers.online ? '' : ' bad'}`}>{o.workers.online}/{o.workers.total} workers</Link>
-      <Link to="/ui/usage" className="status-aside">{money(o.spend.week.amount, o.spend.week.currency, o.spend.week.complete)} this week</Link>
-    </nav>
-  );
-}
+import { Icon } from '../icons';
+import { Link, useRoute } from '../router';
+import { ago, ErrorNote, money, num, PageHead, stateTone, useConfirm, when } from '../ui';
 
 /** Shown only when something is waiting on the signed-in person, so an idle system stays quiet. */
 function NeedsYou({ o }: { o: Overview }) {
   if (!o.approvals.mine) return null;
   return (
     <div className="needs-you" role="status">
-      <span><b>{num(o.approvals.mine)}</b> approval{o.approvals.mine === 1 ? '' : 's'} waiting for you</span>
+      <span><b>{num(o.approvals.mine)}</b> approval{o.approvals.mine === 1 ? ' is' : 's are'} waiting for you</span>
       <Link to="/ui/approvals" className="button">Review approvals</Link>
     </div>
   );
 }
 
-const GLYPH: Record<string, string> = { succeeded: '✓', failed: '✕', delivery_failed: '✕', expired: '✕', cancelled: '–', waiting: '…', running: '▶', queued: '…', cancelling: '…' };
-const tone = (s: string) => (s === 'succeeded' ? 'ok' : ['failed', 'delivery_failed', 'expired'].includes(s) ? 'bad' : ['waiting', 'queued', 'cancelling'].includes(s) ? 'warn' : s === 'running' ? 'run' : 'idle');
-const secs = (r: RunRow) => (r.ended_at ? Math.max(0, Math.round((new Date(r.ended_at).getTime() - new Date(r.created_at).getTime()) / 1000)) : null);
+/** State tabs; each groups the run states it covers. Counts come from /v1/runs/stats for the same filters. */
+const TABS: Array<{ key: string; label: string; states: string[] | null; tone?: string }> = [
+  { key: '', label: 'All', states: null },
+  { key: 'running', label: 'Running', states: ['running', 'queued', 'cancelling'], tone: 'run' },
+  { key: 'waiting', label: 'Waiting', states: ['waiting'], tone: 'warn' },
+  { key: 'failed', label: 'Failed', states: ['failed', 'delivery_failed', 'expired'], tone: 'bad' },
+  { key: 'succeeded', label: 'Succeeded', states: ['succeeded'] },
+  { key: 'cancelled', label: 'Cancelled', states: ['cancelled'] },
+];
+const RANGES: Record<string, { label: string; days?: number }> = { '': { label: 'Any time' }, '24h': { label: 'Last 24 hours', days: 1 }, '7d': { label: 'Last 7 days', days: 7 }, '30d': { label: 'Last 30 days', days: 30 } };
+const TRIGGER_ICON: Record<string, string> = { schedule: 'clock', manual: 'person', api: 'flow', slack: 'chat', webhook: 'notify', subworkflow: 'subworkflow' };
+const PER = [25, 50, 100];
 
-/** Compact run list; selecting a row opens its details beside it. Run text stays plain text, never a command. */
-function RunConsole({ runs, empty, emptyHint, emptyAction, cancel }: { runs: RunRow[]; empty: string; emptyHint: string; emptyAction?: ReactNode; cancel: boolean }) {
-  const [picked, setPicked] = useState('');
-  const [copied, setCopied] = useState(false);
+const label = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replaceAll('_', ' ');
+const secs = (s: number) => (s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`);
+const isOpen = (s: string) => !TERMINAL.includes(s);
+
+/** A short window of the run's inputs around the searched text, so a match on inputs is visible. Plain text. */
+function inputMatch(inputs: Record<string, unknown> | undefined, q: string) {
+  if (!q || !inputs) return null;
+  const text = JSON.stringify(inputs);
+  const at = text.toLowerCase().indexOf(q.toLowerCase());
+  if (at < 0) return null;
+  return `${at > 24 ? '…' : ''}${text.slice(Math.max(0, at - 24), at + q.length + 32)}${at + q.length + 32 < text.length ? '…' : ''}`;
+}
+
+/** The one line under a run's name: how far it got, what it waits on, or why it failed. */
+function RunNote({ r }: { r: RunRow }) {
+  const st = r.steps;
+  if (['running', 'cancelling'].includes(r.state) && st) {
+    const pct = st.total ? Math.min(100, Math.round(((st.done + 0.5) / st.total) * 100)) : 0;
+    return (
+      <span className="rt-note rt-prog">
+        {st.total ? <span className="rt-track" aria-hidden="true"><i style={{ width: `${pct}%` }} /></span> : null}
+        {st.total ? `${st.done} of ${st.total} steps done` : 'Started'}{st.current ? ` · now ${st.current}` : ''}
+      </span>
+    );
+  }
+  if (r.state === 'waiting') {
+    const why = r.flags?.waiting_reason?.reason;
+    return <span className="rt-note warn">Waiting{why ? ` for ${String(why).replaceAll('_', ' ')}` : ''}{st?.current ? ` at ${st.current}` : ''}</span>;
+  }
+  if (r.state === 'queued') return <span className="rt-note">Queued for a worker</span>;
+  if (r.error) {
+    const at = st?.current_state === 'failed' && st.current ? ` at ${st.current}` : '';
+    return <span className="rt-note bad" title={`${r.error.class}: ${r.error.message}`}>{r.error.class}{at}: {r.error.message}</span>;
+  }
+  return null;
+}
+
+/** Subworkflow runs of an expanded parent, from the parent's run detail. */
+function ChildRows({ id, open }: { id: string; open: (id: string) => void }) {
+  const d = useQuery({ queryKey: ['run', id], queryFn: () => api<{ children: Array<{ id: string; state: string; trigger: string; created_at: string; ended_at: string | null; workflow: string; version: number }> }>(`/v1/runs/${encodeURIComponent(id)}`) });
+  if (!d.data) return <tr className="rt-child"><td colSpan={8} className="muted">{d.error ? 'Could not load subworkflow runs.' : 'Loading subworkflow runs…'}</td></tr>;
+  return (
+    <>
+      {d.data.children.map((c) => (
+        <tr key={c.id} className="rt-row rt-child" tabIndex={0} onClick={() => open(c.id)} onKeyDown={(e) => e.key === 'Enter' && open(c.id)} aria-label={`${c.workflow} subworkflow run ${c.id}, ${label(c.state)}`}>
+          <td><span className={`rt-state ${stateTone(c.state)}`}><span className="rt-dot" />{label(c.state)}</span></td>
+          <td><span className="rt-name"><span className="rt-tree" aria-hidden="true">└</span>{c.workflow}<span className="rt-ver">v{c.version}</span></span></td>
+          <td className="rt-md"><span className="rt-id">{c.id}</span></td>
+          <td className="rt-md"><span className="rt-trig"><Icon name="subworkflow" size={14} />Subworkflow</span></td>
+          <td><span title={when(c.created_at)}>{ago(c.created_at)}</span></td>
+          <td className="r tnum">{c.ended_at ? secs(Math.round((new Date(c.ended_at).getTime() - new Date(c.created_at).getTime()) / 1000)) : '—'}</td>
+          <td className="r rt-md" />
+          <td />
+        </tr>
+      ))}
+    </>
+  );
+}
+
+export function Runs() {
+  const { search, navigate } = useRoute();
+  const tab = TABS.some((t) => t.key === search.get('state')) ? search.get('state')! : '';
+  const workflow = search.get('workflow') ?? '';
+  const text = search.get('q') ?? '';
+  const range = RANGES[search.get('range') ?? ''] ? search.get('range') ?? '' : '';
+  const from = search.get('from') ?? '';
+  const to = search.get('to') ?? '';
+  const sort = (['created', 'duration', 'cost'].includes(search.get('sort') ?? '') ? search.get('sort') : 'created') as 'created' | 'duration' | 'cost';
+  const order = search.get('order') === 'asc' ? 'asc' : 'desc';
+  const page = Math.max(0, Number(search.get('page') ?? 1) - 1 || 0);
+  const [per, setPer] = useState(() => Number(localStorage.getItem('azhi.runs.per')) || PER[0]!);
+  const [typed, setTyped] = useState(text);
+  const [custom, setCustom] = useState(Boolean(from || to));
+  const [copied, setCopied] = useState('');
+  const searchBox = useRef<HTMLInputElement>(null);
+  useEffect(() => setTyped(text), [text]);
+  const me = useMe();
   const qc = useQueryClient();
   const [ask, dialog] = useConfirm();
+
+  // '/' focuses search from anywhere on the page, unless the person is already typing.
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !/INPUT|TEXTAREA|SELECT/.test(t.tagName) && !t.isContentEditable) { e.preventDefault(); searchBox.current?.focus(); }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Dates are local days: from the start of `from` to the end of `to`. A preset range counts back from now.
+  const filter = new URLSearchParams({ top_level: 'true' });
+  if (workflow) filter.set('workflow', workflow);
+  if (text) filter.set('q', text);
+  if (from || to) {
+    if (from) filter.set('since', new Date(`${from}T00:00:00`).toISOString());
+    if (to) filter.set('before', new Date(new Date(`${to}T00:00:00`).getTime() + 86_400_000).toISOString());
+  } else if (RANGES[range]?.days) {
+    filter.set('since', new Date(Date.now() - RANGES[range]!.days! * 86_400_000).toISOString().replace(/\d\d\.\d{3}Z$/, '00.000Z'));
+  }
+  const states = TABS.find((t) => t.key === tab)!.states;
+  const list = new URLSearchParams(filter);
+  list.set('limit', String(per));
+  list.set('offset', String(page * per));
+  if (states) list.set('state', states.join(','));
+  if (sort !== 'created') list.set('sort', sort);
+  if (order !== 'desc') list.set('order', order);
+
+  const o = useQuery({ queryKey: ['overview'], queryFn: () => api<Overview>('/v1/overview'), refetchInterval: 5_000 });
+  const workflows = useQuery({ queryKey: ['workflows'], queryFn: () => api<WorkflowSummary[]>('/v1/workflows/summary') });
+  const stats = useQuery({ queryKey: ['runs', 'stats', filter.toString()], queryFn: () => api<RunStats>(`/v1/runs/stats?${filter}`), refetchInterval: 5_000 });
+  const runs = useQuery({ queryKey: ['runs', list.toString()], queryFn: () => api<RunRow[]>(`/v1/runs?${list}`), refetchInterval: 5_000, placeholderData: (prev) => prev });
   const stop = useMutation({
     mutationFn: (id: string) => api(`/v1/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: {} }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['runs'] }),
   });
-  // Subworkflow runs always sit directly under their parent, oldest first; a child whose parent
-  // is not in the loaded set stays at the top level so nothing disappears.
-  const { rows, byId } = useMemo(() => {
-    const ids = new Set(runs.map((r) => r.id));
-    const kids = new Map<string, RunRow[]>();
-    for (const r of runs) if (r.parent_run_id && ids.has(r.parent_run_id)) kids.set(r.parent_run_id, [...(kids.get(r.parent_run_id) ?? []), r]);
-    const out: Array<{ run: RunRow; depth: number; orphan: boolean }> = [];
-    const walk = (r: RunRow, depth: number, orphan: boolean) => {
-      out.push({ run: r, depth, orphan });
-      for (const k of [...(kids.get(r.id) ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at))) walk(k, depth + 1, false);
-    };
-    for (const r of runs) if (!r.parent_run_id || !ids.has(r.parent_run_id)) walk(r, 0, Boolean(r.parent_run_id));
-    return { rows: out, byId: new Map(runs.map((r) => [r.id, r])) };
-  }, [runs]);
-  const sel = byId.get(picked) ?? rows[0]?.run;
-  const detail = useQuery({ queryKey: ['run', sel?.id], queryFn: () => api<any>(`/v1/runs/${encodeURIComponent(sel!.id)}`), enabled: Boolean(sel), refetchInterval: sel && !TERMINAL.includes(sel.state) ? 5_000 : false });
-  if (!sel) return <div className="runs-empty"><b>{empty}</b><span className="muted">{emptyHint}</span>{emptyAction}</div>;
-  const d = detail.data;
-  const steps = d ? Object.entries(nodeStates(d)) : [];
-  const count = (s: string) => steps.filter(([, v]) => v.state === s).length;
-  const failedStep = steps.find(([, v]) => v.state === 'failed')?.[0];
-  const u = d?.usage;
-  const children = ((d?.children ?? []) as Array<{ id: string }>);
-  const approvals = (d?.approvals ?? []) as Array<{ decision: string | null }>;
-  const siblings = runs.filter((r) => r.workflow === sel.workflow && secs(r) !== null).slice(0, 8);
-  const longest = Math.max(1, ...siblings.map((r) => secs(r) ?? 0));
-  const open = !TERMINAL.includes(sel.state) && sel.state !== 'cancelling';
-  const copy = () => { void navigator.clipboard?.writeText(sel.id).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }); };
-  return (
-    <div className="run-console">
-      {dialog}
-      <ul className="run-list" aria-label="Runs">
-        {rows.map(({ run: r, depth, orphan }) => (
-          <li key={r.id} className={depth ? 'run-child' : undefined}>
-            <button type="button" className={`run-item ${tone(r.state)}${r.id === sel.id ? ' selected' : ''}`} style={depth ? { paddingLeft: 13 + depth * 26 } : undefined} aria-pressed={r.id === sel.id} onClick={() => setPicked(r.id)}>
-              <span className="run-glyph" aria-hidden="true">{GLYPH[r.state] ?? '·'}</span>
-              <span className="run-main"><b>{depth || orphan ? <span className="muted" title={orphan ? 'Subworkflow run; its parent is not in this list' : 'Subworkflow run'}>↳ </span> : null}{r.workflow}<span className="muted">@{r.version}</span></b><span className="mono small muted">{r.id}</span></span>
-              <span className="run-meta"><span>{r.ended_at ? duration(r.created_at, r.ended_at) : '—'}</span><span className="muted">{ago(r.created_at)}</span></span>
-              <span className="sr-only">{r.state.replaceAll('_', ' ')}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      <aside className="run-detail" aria-label="Selected run">
-        <div className="run-detail-head"><span className="eyebrow">Selected run</span><StateBadge state={sel.state} />{sel.test ? <Badge tone="idle">test</Badge> : null}</div>
-        <h2><Link to={`/ui/workflows/${encodeURIComponent(sel.workflow)}`}>{sel.workflow}</Link><span className="muted">@{sel.version}</span></h2>
-        <code className="mono small muted run-id">{sel.id}</code>
-        {sel.flags?.waiting_reason ? <p className="small muted">Waiting: {String(sel.flags.waiting_reason.reason).replace('_', ' ')}</p> : null}
-        <dl className="run-facts">
-          <div><dt>Started</dt><dd title={when(sel.created_at)}>{ago(sel.created_at)}</dd></div>
-          <div><dt>Took</dt><dd>{sel.ended_at ? duration(sel.created_at, sel.ended_at) : '—'}</dd></div>
-          <div><dt>Trigger</dt><dd>{sel.parent_run_id ? <>↳ <RunLink id={sel.parent_run_id} /></> : sel.trigger}</dd></div>
-          <div><dt>Started at</dt><dd>{when(sel.created_at)}</dd></div>
-          {sel.ended_at ? <div><dt>Ended at</dt><dd>{when(sel.ended_at)}</dd></div> : null}
-          <div><dt>Workflow version</dt><dd>v{sel.version}</dd></div>
-        </dl>
-        {detail.isLoading ? <p className="small muted">Loading summary…</p> : null}
-        {d?.run?.error ? <div className="error run-error"><strong>{String(d.run.error.class)}</strong>: {String(d.run.error.message)}</div> : null}
-        {d ? (
-          <dl className="run-facts">
-            <div><dt>Steps</dt><dd>{steps.length ? [count('succeeded') && `${count('succeeded')} done`, count('failed') && `${count('failed')} failed`, count('running') && `${count('running')} running`, count('waiting') && `${count('waiting')} waiting`].filter(Boolean).join(' · ') || 'None finished' : 'None started'}</dd></div>
-            <div><dt>{failedStep ? 'Failed at' : 'Approvals'}</dt><dd>{failedStep ?? (approvals.length ? `${approvals.filter((a) => a.decision !== null).length} of ${approvals.length} decided` : 'None')}</dd></div>
-            <div><dt>Estimated cost</dt><dd>{!u?.turns ? 'No model calls' : u.cost.amount === null ? 'Unavailable' : `${u.cost.currency} ${u.cost.amount.toFixed(4)}`}</dd></div>
-            <div><dt>Model calls</dt><dd>{u?.turns ? `${num(u.turns)} · ${num(u.input_tokens)} in / ${num(u.output_tokens)} out` : '—'}</dd></div>
-          </dl>
-        ) : null}
-        {children.length ? (
-          <div className="run-subs">
-            <span className="eyebrow">Subworkflow runs ({children.length})</span>
-            {children.map((c) => {
-              const row = byId.get(c.id);
-              return row
-                ? <button key={c.id} type="button" className="link small" onClick={() => setPicked(c.id)}>{row.workflow}@{row.version} · {row.state.replaceAll('_', ' ')}</button>
-                : <RunLink key={c.id} id={c.id} />;
-            })}
-          </div>
-        ) : null}
-        {sel.parent_run_id ? <p className="small muted">Part of <RunLink id={sel.parent_run_id} /></p> : null}
-        {siblings.length > 1 ? (
-          <div className="run-compare">
-            <span className="eyebrow">Other {sel.workflow} runs</span>
-            {siblings.map((r) => (
-              <div key={r.id} className={`run-bar ${tone(r.state)}${r.id === sel.id ? ' me' : ''}`}>
-                <span className="mono">@{r.version}</span>
-                <span className="run-track"><span style={{ width: `${Math.max(4, Math.round(((secs(r) ?? 0) / longest) * 100))}%` }} /></span>
-                <span>{duration(r.created_at, r.ended_at!)}</span>
-              </div>
-            ))}
-          </div>
-        ) : null}
-        {sel.inputs && Object.keys(sel.inputs).length ? <details className="run-inputs"><summary>Inputs</summary><pre className="mono small">{JSON.stringify(sel.inputs, null, 2)}</pre></details> : null}
-        <div className="row run-actions">
-          <Link to={`/ui/runs/${encodeURIComponent(sel.id)}`} className="button primary">Open run</Link>
-          <button type="button" onClick={copy}>{copied ? 'Copied' : 'Copy run id'}</button>
-          {cancel && open ? <button type="button" className="danger" disabled={stop.isPending} onClick={async () => (await ask({ title: `Cancel run ${sel.id}?`, text: 'Steps that have not started will not run.', confirm: 'Cancel run' })) && stop.mutate(sel.id)}>Cancel run</button> : null}
-        </div>
-        <ErrorNote error={stop.error} />
-      </aside>
-    </div>
-  );
-}
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
-const STATES = ['', 'running,queued', 'waiting', 'succeeded', 'failed,delivery_failed,expired', 'cancelled'];
-const LABEL: Record<string, string> = { '': 'All states', 'running,queued': 'Running', waiting: 'Waiting', succeeded: 'Succeeded', 'failed,delivery_failed,expired': 'Failed', cancelled: 'Cancelled' };
-const PAGE = 50;
-
-export function Runs() {
-  const { search, navigate } = useRoute();
-  const state = search.get('state') ?? '';
-  const workflow = search.get('workflow') ?? '';
-  const text = search.get('q') ?? '';
-  const from = search.get('from') ?? '';
-  const to = search.get('to') ?? '';
-  const me = useMe();
-  const [typed, setTyped] = useState(text);
-  useEffect(() => setTyped(text), [text]);
-  const o = useQuery({ queryKey: ['overview'], queryFn: () => api<Overview>('/v1/overview'), refetchInterval: 5_000 });
-  const workflows = useQuery({ queryKey: ['workflows'], queryFn: () => api<WorkflowSummary[]>('/v1/workflows/summary') });
-  const q = useInfiniteQuery({
-    queryKey: ['runs', state, workflow, text, from, to],
-    initialPageParam: '',
-    queryFn: ({ pageParam }) => {
-      const p = new URLSearchParams({ limit: String(PAGE) });
-      if (state) p.set('state', state);
-      if (workflow) p.set('workflow', workflow);
-      if (text) p.set('q', text);
-      // Dates are local days: from the start of `from` to the end of `to`.
-      if (from) p.set('since', new Date(`${from}T00:00:00`).toISOString());
-      const end = to ? new Date(new Date(`${to}T00:00:00`).getTime() + 86_400_000).toISOString() : '';
-      const before = pageParam && (!end || pageParam < end) ? pageParam : end;
-      if (before) p.set('before', before);
-      return api<RunRow[]>(`/v1/runs?${p}`);
-    },
-    getNextPageParam: (last) => (last.length === PAGE ? last[last.length - 1]!.created_at : undefined),
-    refetchInterval: 5_000,
-  });
-  const set = (k: string, v: string) => {
+  const set = (changes: Record<string, string>, keepPage = false) => {
     const p = new URLSearchParams(search);
-    if (v) p.set(k, v);
-    else p.delete(k);
+    for (const [k, v] of Object.entries(changes)) v ? p.set(k, v) : p.delete(k);
+    if (!keepPage) p.delete('page');
     navigate(`/ui/runs${p.size ? `?${p}` : ''}`);
   };
-  const filtered = Boolean(state || workflow || text || from || to);
-  const states = STATES.includes(state) ? STATES : [...STATES, state];
+  const count = (s: string[] | null) => (stats.data ? (s ? s.reduce((n, k) => n + (stats.data!.by_state[k] ?? 0), 0) : stats.data.total) : null);
+  const total = count(states);
+  const pages = total === null ? page + 1 : Math.max(1, Math.ceil(total / per));
+  const rows = runs.data ?? [];
+  const filtered = Boolean(workflow || text || range || from || to);
+  const typical = stats.data?.typical_seconds ?? {};
+  const canCancel = atLeast(me.data?.role, 'operator');
+  const open = (id: string) => navigate(`/ui/runs/${encodeURIComponent(id)}`);
+  // A click on a row opens the run, unless it landed on one of the row's own links or buttons.
+  const rowClick = (e: MouseEvent, id: string) => { if (!(e.target as HTMLElement).closest('a, button')) open(id); };
+  const clearAll = () => { setCustom(false); navigate(tab ? `/ui/runs?state=${tab}` : '/ui/runs'); };
+  const sortBy = (k: typeof sort) => set({ sort: k === 'created' ? '' : k, order: sort === k && order === 'desc' ? 'asc' : '' });
+  const copy = (e: MouseEvent, id: string) => {
+    e.stopPropagation();
+    void navigator.clipboard?.writeText(id).then(() => { setCopied(id); setTimeout(() => setCopied(''), 1500); });
+  };
+  const rowKey = (e: KeyboardEvent<HTMLTableRowElement>, id: string) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter') open(id);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      ((e.key === 'ArrowDown' ? e.currentTarget.nextElementSibling : e.currentTarget.previousElementSibling) as HTMLElement | null)?.focus();
+    }
+  };
+  const SortHead = ({ k, children, className }: { k: typeof sort; children: string; className?: string }) => (
+    <th className={className} aria-sort={sort === k ? (order === 'asc' ? 'ascending' : 'descending') : undefined}>
+      <button type="button" className="rt-sort" onClick={() => sortBy(k)}>{children}<Icon name={sort === k && order === 'asc' ? 'up' : 'down'} size={12} /></button>
+    </th>
+  );
+
   return (
     <>
-      <PageHead title="Runs" />
-      {o.data ? <><StatusBar o={o.data} active={state} /><NeedsYou o={o.data} /></> : null}
-      <div className="filters runs-filters">
-        <select aria-label="State" value={state} onChange={(e) => set('state', e.target.value)}>
-          {states.map((s) => <option key={s} value={s}>{LABEL[s] ?? s}</option>)}
-        </select>
-        <select aria-label="Workflow" value={workflow} onChange={(e) => set('workflow', e.target.value)}>
+      {dialog}
+      <PageHead title="Runs" sub="Every workflow run, newest first." actions={<><span className="rt-live"><i aria-hidden="true" />Live</span><Link to="/ui/workflows" className="button primary">Start a run</Link></>} />
+      {o.data ? <NeedsYou o={o.data} /> : null}
+
+      <div className="rt-tabs" role="tablist" aria-label="Filter by state">
+        {TABS.map((t) => {
+          const n = count(t.states);
+          return (
+            <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className="rt-tab" onClick={() => set({ state: t.key })}>
+              {t.label}<span className={`rt-n tnum${n && t.tone ? ` ${t.tone}` : ''}`}>{n === null ? '·' : num(n)}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="rt-toolbar">
+        <form className="rt-search" role="search" onSubmit={(e) => { e.preventDefault(); set({ q: typed.trim() }); }}>
+          <Icon name="search" size={16} />
+          <input ref={searchBox} type="search" aria-label="Search runs" placeholder="Search inputs or run id" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
+          <kbd aria-hidden="true">/</kbd>
+        </form>
+        <select aria-label="Workflow" className={workflow ? 'set' : ''} value={workflow} onChange={(e) => set({ workflow: e.target.value })}>
           <option value="">All workflows</option>
           {workflows.data?.map((w) => <option key={w.slug} value={w.slug}>{w.slug}</option>)}
         </select>
-        <form className="row" role="search" onSubmit={(e) => { e.preventDefault(); set('q', typed.trim()); }}>
-          <input type="search" aria-label="Search runs" placeholder="Search inputs or run id" value={typed} onChange={(e) => setTyped(e.target.value)} />
-        </form>
-        <label className="row small">From <input type="date" aria-label="From" value={from} onChange={(e) => set('from', e.target.value)} /></label>
-        <label className="row small">To <input type="date" aria-label="To" value={to} onChange={(e) => set('to', e.target.value)} /></label>
-        {filtered ? <button type="button" className="small" onClick={() => navigate('/ui/runs')}>Clear all filters</button> : null}
+        <select aria-label="Time range" className={range || custom ? 'set' : ''} value={custom ? 'custom' : range} onChange={(e) => {
+          if (e.target.value === 'custom') return setCustom(true);
+          setCustom(false);
+          set({ range: e.target.value, from: '', to: '' });
+        }}>
+          {Object.entries(RANGES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+          <option value="custom">Custom dates…</option>
+        </select>
+        {custom ? (
+          <span className="rt-dates">
+            <label>From <input type="date" aria-label="From" value={from} max={to || undefined} onChange={(e) => set({ from: e.target.value, range: '' })} /></label>
+            <label>To <input type="date" aria-label="To" value={to} min={from || undefined} onChange={(e) => set({ to: e.target.value, range: '' })} /></label>
+          </span>
+        ) : null}
       </div>
-      <ErrorNote error={q.error} />
-      {q.data ? <RunConsole runs={q.data.pages.flat()} empty={filtered ? 'No runs match these filters' : 'No runs yet'} emptyHint={filtered ? 'Widen the date range or pick another state.' : 'Start a workflow from its page and the run shows up here.'} emptyAction={filtered ? <button type="button" onClick={() => navigate('/ui/runs')}>Clear all filters</button> : undefined} cancel={atLeast(me.data?.role, 'operator')} /> : <Loading />}
-      {q.hasNextPage ? <button onClick={() => q.fetchNextPage()} disabled={q.isFetchingNextPage}>Load more</button> : null}
+      {filtered ? (
+        <div className="rt-chips">
+          {workflow ? <span className="rt-chip">Workflow: {workflow}<button type="button" aria-label="Remove workflow filter" onClick={() => set({ workflow: '' })}><Icon name="close" size={12} /></button></span> : null}
+          {text ? <span className="rt-chip">“{text}”<button type="button" aria-label="Clear search" onClick={() => set({ q: '' })}><Icon name="close" size={12} /></button></span> : null}
+          {range ? <span className="rt-chip">{RANGES[range]!.label}<button type="button" aria-label="Reset time range" onClick={() => set({ range: '' })}><Icon name="close" size={12} /></button></span> : null}
+          {from || to ? <span className="rt-chip">{from || '…'} to {to || 'now'}<button type="button" aria-label="Clear dates" onClick={() => { setCustom(false); set({ from: '', to: '' }); }}><Icon name="close" size={12} /></button></span> : null}
+          <button type="button" className="linkish small" onClick={clearAll}>Clear all</button>
+        </div>
+      ) : null}
+      <ErrorNote error={runs.error ?? stop.error} />
+
+      <div className="rt-frame">
+        <div className="table-wrap">
+          <table className="rt-table">
+            <colgroup><col className="rt-c-state" /><col /><col className="rt-c-id rt-md" /><col className="rt-c-trig rt-md" /><col className="rt-c-when" /><col className="rt-c-dur" /><col className="rt-c-cost rt-md" /><col className="rt-c-acts" /></colgroup>
+            <thead>
+              <tr>
+                <th>State</th><th>Workflow</th><th className="rt-md">Run id</th><th className="rt-md">Trigger</th>
+                <SortHead k="created">Started</SortHead><SortHead k="duration" className="r">Duration</SortHead><SortHead k="cost" className="r rt-md">Cost</SortHead>
+                <th><span className="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {!runs.data && !runs.error ? Array.from({ length: 6 }, (_, i) => (
+                <tr key={i} className="rt-skel" aria-hidden="true"><td colSpan={8}><span /><span /></td></tr>
+              )) : null}
+              {runs.data && !rows.length ? (
+                <tr className="rt-empty-row"><td colSpan={8}>
+                  <div className="rt-empty">
+                    <b>{filtered || tab ? 'No runs match these filters' : 'No runs yet'}</b>
+                    <p className="muted">{filtered || tab ? 'Try another state, or widen the time range.' : 'Start a workflow from its page and the run shows up here.'}</p>
+                    {filtered || tab ? <button type="button" onClick={() => { setCustom(false); navigate('/ui/runs'); }}>Clear all filters</button> : <Link to="/ui/workflows" className="button">Browse workflows</Link>}
+                  </div>
+                </td></tr>
+              ) : null}
+              {rows.map((r) => {
+                const kids = r.children ?? 0;
+                const shown = expanded.has(r.id);
+                const usual = typical[r.workflow];
+                const slow = !isOpen(r.state) && usual && r.duration_s !== undefined && r.duration_s > usual * 1.6;
+                const match = inputMatch(r.inputs, text);
+                const cost = r.usage?.cost;
+                return [
+                  <tr key={r.id} className="rt-row" tabIndex={0} onClick={(e) => rowClick(e, r.id)} onKeyDown={(e) => rowKey(e, r.id)} aria-label={`${r.workflow} run ${r.id}, ${label(r.state)}`}>
+                    <td><span className={`rt-state ${stateTone(r.state)}${r.state === 'running' ? ' live' : ''}`}><span className="rt-dot" />{label(r.state)}</span></td>
+                    <td>
+                      <div className="rt-wf">
+                        <span className="rt-name">
+                          {kids ? (
+                            <button type="button" className="rt-toggle" aria-expanded={shown} aria-label={`${shown ? 'Hide' : 'Show'} ${kids} subworkflow run${kids === 1 ? '' : 's'}`}
+                              onClick={(e) => { e.stopPropagation(); setExpanded((s) => { const n = new Set(s); n.has(r.id) ? n.delete(r.id) : n.add(r.id); return n; }); }}>
+                              <Icon name="chev" size={14} />
+                            </button>
+                          ) : null}
+                          {r.workflow}<span className="rt-ver">v{r.version}</span>
+                          {r.test ? <span className="rt-ver">test</span> : null}
+                          {kids ? <span className="rt-kids">+{kids} sub</span> : null}
+                        </span>
+                        <RunNote r={r} />
+                        {match ? <span className="rt-note rt-match">{match}</span> : null}
+                      </div>
+                    </td>
+                    <td className="rt-md"><span className="rt-id">{r.id}</span></td>
+                    <td className="rt-md"><span className="rt-trig"><Icon name={TRIGGER_ICON[r.trigger] ?? 'step'} size={14} />{label(r.trigger)}</span></td>
+                    <td><span title={when(r.created_at)}>{ago(r.created_at)}</span></td>
+                    <td className="r">
+                      <span className={`tnum${isOpen(r.state) ? ' muted' : ''}`} title={isOpen(r.state) ? 'So far' : undefined}>{r.state === 'queued' || r.duration_s === undefined ? '—' : secs(r.duration_s)}</span>
+                      {slow ? <span className="rt-slow" title={`Typical for ${r.workflow}: ${secs(usual)}`}>{(r.duration_s! / usual).toFixed(1)}× typical</span> : null}
+                    </td>
+                    <td className="r rt-md">
+                      <span className="tnum" title={cost ? 'Estimated' : r.usage?.turns ? 'Some model calls have no price' : 'No model calls'}>
+                        {cost ? money(cost.amount, cost.currency) : r.usage?.turns ? <span className="muted">Unavailable</span> : <span className="muted">—</span>}
+                      </span>
+                    </td>
+                    <td className="r">
+                      <div className="rt-acts">
+                        <button type="button" className="rt-ib" aria-label="Copy run id" data-tip={copied === r.id ? 'Copied' : 'Copy run id'} onClick={(e) => copy(e, r.id)}><Icon name={copied === r.id ? 'check' : 'copy'} size={16} /></button>
+                        {canCancel && isOpen(r.state) && r.state !== 'cancelling' ? (
+                          <button type="button" className="rt-ib danger" aria-label={`Cancel ${r.id}`} data-tip="Cancel run" disabled={stop.isPending}
+                            onClick={async (e) => { e.stopPropagation(); if (await ask({ title: `Cancel run ${r.id}?`, text: 'Steps that have not started will not run.', confirm: 'Cancel run' })) stop.mutate(r.id); }}>
+                            <Icon name="close" size={16} />
+                          </button>
+                        ) : null}
+                        <Link to={`/ui/runs/${encodeURIComponent(r.id)}`} className="rt-ib" aria-label={`Open run ${r.id}`} data-tip="Open run"><Icon name="chevron-right" size={16} /></Link>
+                      </div>
+                    </td>
+                  </tr>,
+                  shown ? <ChildRows key={`${r.id}-kids`} id={r.id} open={open} /> : null,
+                ];
+              })}
+            </tbody>
+          </table>
+        </div>
+        {rows.length ? (
+          <div className="rt-foot">
+            <span className="tnum">Showing {num(page * per + 1)}–{num(page * per + rows.length)}{total !== null ? ` of ${num(total)}` : ''}</span>
+            <span className="rt-pager">
+              <label>Rows <select value={per} onChange={(e) => { const n = Number(e.target.value); setPer(n); localStorage.setItem('azhi.runs.per', String(n)); set({}); }}>{PER.map((n) => <option key={n}>{n}</option>)}</select></label>
+              <button type="button" disabled={page === 0} onClick={() => set({ page: page > 1 ? String(page) : '' }, true)}>Previous</button>
+              <button type="button" disabled={page + 1 >= pages || rows.length < per} onClick={() => set({ page: String(page + 2) }, true)}>Next</button>
+            </span>
+          </div>
+        ) : null}
+      </div>
     </>
   );
 }
