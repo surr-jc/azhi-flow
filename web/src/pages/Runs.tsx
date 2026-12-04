@@ -27,7 +27,7 @@ const TABS: Array<{ key: string; label: string; states: string[] | null; tone?: 
   { key: 'cancelled', label: 'Cancelled', states: ['cancelled'] },
 ];
 const RANGES: Record<string, { label: string; days?: number }> = { '': { label: 'Any time' }, '24h': { label: 'Last 24 hours', days: 1 }, '7d': { label: 'Last 7 days', days: 7 }, '30d': { label: 'Last 30 days', days: 30 } };
-const TRIGGER_ICON: Record<string, string> = { schedule: 'clock', manual: 'person', api: 'flow', slack: 'chat', webhook: 'notify', subworkflow: 'subworkflow' };
+const TRIGGER_ICON: Record<string, string> = { schedule: 'clock', manual: 'person', api: 'flow', slack: 'chat', event: 'notify', test: 'check', subworkflow: 'subworkflow' };
 const PER = [25, 50, 100];
 
 const label = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replaceAll('_', ' ');

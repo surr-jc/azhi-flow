@@ -36,7 +36,7 @@ export async function startFromSlack(
       const allowed = (settings.workflows ?? []).map((s) => `\`${s}\``).join(', ') || 'none';
       return void (await a.say(`\`${workflow}\` cannot be started from Slack. Allowed: ${allowed}.`));
     }
-    const { runId } = await startRun(ctx, principal, { version: `${workflow}@latest`, inputs }, a.interpreterBuild);
+    const { runId } = await startRun(ctx, principal, { version: `${workflow}@latest`, inputs }, a.interpreterBuild, 'slack');
     const link = `${ctx.settings.publicUrl.replace(/\/$/, '')}/ui/runs/${encodeURIComponent(runId)}`;
     // A mention is answered in its own thread; a slash command opens one in the configured or invoking channel.
     const channel = a.threadTs ? a.channel : (settings.channel ?? a.channel);

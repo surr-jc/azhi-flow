@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { runConfirmedAction } from '../src/assistant/actions.js';
 import { buildApi } from '../src/api/app.js';
 import { bootstrapLocal } from '../src/api/auth.js';
 import { searchDocs, TOOLS } from '../src/assistant/tools.js';
@@ -47,6 +48,7 @@ describe('assistant', () => {
   let owner: string;
   let viewer: string;
   let schedule: string;
+  let versionId: string;
   let script: (req: FakeRequest) => FakeStep[] = () => [{ text: 'hello' }];
 
   const call = async (token: string, method: 'GET' | 'POST', url: string, payload?: unknown) => {
@@ -75,6 +77,7 @@ describe('assistant', () => {
     const up = await uploadPackage(ctx, ws, { workflow: 'workflow.yaml', files: { 'workflow.yaml': b64(workflow), 'profiles/summariser@1.yaml': b64(profile), 'schemas/summary.json': b64(schema) } }, 'test');
     expect(up.ok).toBe(true);
     if (!up.ok) return;
+    versionId = up.version.id;
     schedule = await upsertSchedule(ctx, ws, up.version.workflow_id, '0 9 * * 1', 'UTC', {});
   }, 120_000);
   afterAll(async () => {
@@ -144,6 +147,19 @@ describe('assistant', () => {
     const refused = await call(owner, 'POST', '/v1/assistant/chat', { messages: [], text: 'Run the standup summary' });
     expect(refused.body.event).toEqual({ kind: 'text' });
     expect(JSON.stringify(fake.requests[1]!.messages)).toContain('no published version');
+  });
+
+  it('records a run started from a Slack confirmation with the slack trigger', async () => {
+    const id = (await ctx.pool.query(`SELECT id FROM users WHERE workspace_id=$1 AND role='owner' ORDER BY created_at LIMIT 1`, [ws])).rows[0].id;
+    const p = { kind: 'user', workspaceId: ws, userId: id, role: 'owner' } as const;
+    // A model name so the plan has no blockers; the run is only recorded, nothing executes it here.
+    const d = { ctx: { ...ctx, settings: { ...ctx.settings, anthropicModel: 'claude-test' } }, interpreterBuild: 'test' };
+    const trigger = async (via: 'web' | 'slack') => {
+      const { run_id } = (await runConfirmedAction(d, p, 'start_run', { version: versionId, inputs: { notes: 'n' } }, via)) as { run_id: string };
+      return (await ctx.pool.query(`SELECT trigger FROM runs WHERE id=$1`, [run_id])).rows[0].trigger;
+    };
+    expect(await trigger('slack')).toBe('slack');
+    expect(await trigger('web')).toBe('api');
   });
 
   it('hands building to the workflow builder', async () => {

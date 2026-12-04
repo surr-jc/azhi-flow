@@ -29,7 +29,8 @@ export const startRunBody = z.object({
 export const modelDefaultsBody = startRunBody.shape.model_defaults;
 export type StartRunBody = z.infer<typeof startRunBody>;
 
-export async function startRun(ctx: AppContext, p: Extract<Principal, { kind: 'user' }>, body: StartRunBody, interpreterBuild: string): Promise<{ runId: string }> {
+/** `trigger` names where the request came from (the run list shows it); a test run is always `test`. */
+export async function startRun(ctx: AppContext, p: Extract<Principal, { kind: 'user' }>, body: StartRunBody, interpreterBuild: string, trigger: 'api' | 'slack' = 'api'): Promise<{ runId: string }> {
   if (body.model_defaults) {
     const { force: _f, executor, ...choice } = body.model_defaults;
     if (executor && !EXECUTORS[executor]) throw new AzhiError(ErrorClass.invalidInput, `unknown executor ${executor}`);
@@ -55,6 +56,6 @@ export async function startRun(ctx: AppContext, p: Extract<Principal, { kind: 'u
       }
     }
   }
-  const r = await createRun(ctx, p.workspaceId, { version: v, inputs: body.inputs, trigger: body.test ? 'test' : 'api', test: body.test, createdBy: p.userId, interpreterBuild, plan, ...(body.model_defaults ? { modelDefaults: body.model_defaults } : {}), ...(body.node ? { testNode: { node: body.node, fixtures: body.fixtures ?? {} } } : {}) });
+  const r = await createRun(ctx, p.workspaceId, { version: v, inputs: body.inputs, trigger: body.test ? 'test' : trigger, test: body.test, createdBy: p.userId, interpreterBuild, plan, ...(body.model_defaults ? { modelDefaults: body.model_defaults } : {}), ...(body.node ? { testNode: { node: body.node, fixtures: body.fixtures ?? {} } } : {}) });
   return { runId: r.runId };
 }

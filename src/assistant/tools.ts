@@ -39,6 +39,8 @@ export interface AssistantDeps {
   ctx: AppContext;
   temporal?: Client;
   interpreterBuild: string;
+  /** Where a confirmed action was confirmed; a run started from Slack is recorded with the `slack` trigger. */
+  via?: 'web' | 'slack';
   /** Server log line; never given message text, tokens or user ids. */
   log?: (m: string) => void;
 }
@@ -401,7 +403,7 @@ export const TOOLS: AssistantTool[] = [
       return { title: `${a.test ? 'Test run' : 'Run'} ${v.slug} v${v.version}`, detail: `Inputs: ${clipJson(a.inputs ?? {}, 600)}${a.test ? '\nWrites are mocked.' : ''}` };
     },
     async run(d, p, a) {
-      return { run_id: (await startRun(d.ctx, p, { version: a.version, inputs: a.inputs ?? {}, ...(a.test ? { test: true } : {}) }, d.interpreterBuild)).runId };
+      return { run_id: (await startRun(d.ctx, p, { version: a.version, inputs: a.inputs ?? {}, ...(a.test ? { test: true } : {}) }, d.interpreterBuild, d.via === 'slack' ? 'slack' : 'api')).runId };
     },
   },
   {
