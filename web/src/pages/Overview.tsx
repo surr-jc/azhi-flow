@@ -63,6 +63,7 @@ export function Overview() {
           ) : <p className="muted small">No schedules are on.</p>}
         </div>
       </section>
+      <Trends o={d} usage={usage.data} />
       {/* What needs a person, set apart from the numbers around it. */}
       <div className="today action-band">
         <section className="today-sec" aria-labelledby="t-decisions">
@@ -74,12 +75,10 @@ export function Overview() {
           {!approvals.data ? <Loading /> : waiting.length ? waiting.slice(0, 4).map((a) => <DecisionRow key={`${a.run_id}/${a.node_id}`} a={a} />) : <p className="today-empty">No run is waiting for a person. New approvals appear here first.</p>}
         </section>
         <section className="today-sec" aria-labelledby="t-alerts">
-          <header><h2 id="t-alerts">Needs attention</h2><Link to="/ui/alerts" className="small">Alerts and Slack</Link></header>
-          {!alerts.data ? <Loading /> : alerts.data.length ? <div className="card"><AlertList alerts={alerts.data} /></div> : <p className="today-empty">All clear. Nothing needs attention.</p>}
+          <header><h2 id="t-alerts">Needs attention</h2>{alerts.data?.length ? <span className="count-pill">{alerts.data.length}</span> : null}<Link to="/ui/alerts" className="small">Alerts and Slack</Link></header>
+          {!alerts.data ? <Loading /> : alerts.data.length ? <div className="card alerts-compact"><AlertList alerts={alerts.data} limit={3} /></div> : <p className="today-empty">All clear. Nothing needs attention.</p>}
         </section>
       </div>
-
-      <Trends o={d} usage={usage.data} />
 
       <div className="today">
         <section className="today-sec" aria-labelledby="t-running">
@@ -301,20 +300,30 @@ function spendHint(s: OverviewData['spend']['today']) {
   return (s.complete ? `${num(s.turns)} model calls` : `${s.unpriced_turns} of ${s.turns} model calls have no price`) + credits + ' in the last 7 days.';
 }
 
-export function AlertList({ alerts }: { alerts: Alert[] }) {
+/** With `limit`, one line per alert (the full text on hover) and a link to the rest, for the overview. */
+export function AlertList({ alerts, limit }: { alerts: Alert[]; limit?: number }) {
   if (!alerts.length) return <p className="muted">All clear. Nothing needs attention.</p>;
+  const shown = limit ? alerts.slice(0, limit) : alerts;
   return (
-    <ul className="alerts">
-      {alerts.map((a, i) => (
+    <ul className={`alerts${limit ? ' compact' : ''}`}>
+      {shown.map((a, i) => (
         <li key={i} className={`alert ${a.level}`}>
           <Badge tone={a.level === 'critical' ? 'bad' : a.level === 'warning' ? 'warn' : 'idle'}>{a.level}</Badge>
-          <span>
-            {a.message}
-            {a.run_id ? <> · <RunLink id={a.run_id} /></> : null}
-            {a.at ? <span className="muted"> · {ago(a.at)}</span> : null}
-          </span>
+          {limit ? (
+            <>
+              <span className="alert-msg" title={a.message}>{a.message}</span>
+              <span className="alert-meta">{a.run_id ? <RunLink id={a.run_id} /> : null}{a.at ? <span className="muted"> · {ago(a.at)}</span> : null}</span>
+            </>
+          ) : (
+            <span>
+              {a.message}
+              {a.run_id ? <> · <RunLink id={a.run_id} /></> : null}
+              {a.at ? <span className="muted"> · {ago(a.at)}</span> : null}
+            </span>
+          )}
         </li>
       ))}
+      {limit && alerts.length > limit ? <li className="alert-more"><Link to="/ui/alerts" className="small">See all {alerts.length} alerts</Link></li> : null}
     </ul>
   );
 }
