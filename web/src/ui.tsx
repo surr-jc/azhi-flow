@@ -84,10 +84,10 @@ export function Stat({ label, value, hint, tone, to }: { label: string; value: R
 }
 
 /**
- * Nothing under 100ms (it would only flicker); after that a skeleton the shape of the content that is coming.
- * `page` is for a whole view with no shape to mimic yet: the logo traces until the view replaces it.
+ * Nothing under 100ms (it would only flicker); after that the logo traces until the content replaces it.
+ * `page` fills a whole view, `section` a panel or list, `inline` sits in a line of text or a table cell.
  */
-export function Loading({ lines = 3, variant = 'skeleton' }: { lines?: number; variant?: 'page' | 'skeleton' }) {
+export function Loading({ variant = 'section', label }: { variant?: 'page' | 'section' | 'inline'; label?: string }) {
   const [shown, setShown] = useState(false);
   useEffect(() => {
     const t = window.setTimeout(() => setShown(true), 100);
@@ -95,11 +95,8 @@ export function Loading({ lines = 3, variant = 'skeleton' }: { lines?: number; v
   }, []);
   if (!shown) return null;
   if (variant === 'page') return <div className="page-loading"><LogoTraceLoader size={56} /></div>;
-  return (
-    <div className="skeleton" role="status" aria-busy="true" aria-label="Loading">
-      {Array.from({ length: lines }, (_, i) => <i key={i} />)}
-    </div>
-  );
+  if (variant === 'inline') return <span className="inline-loading"><LogoTraceLoader size={16} ariaLabel={label ?? 'Loading'} />{label ? <span>{label}</span> : null}</span>;
+  return <div className="section-loading"><LogoTraceLoader size={32} ariaLabel={label ?? 'Loading'} /></div>;
 }
 
 /** The error text plus a one-click copy of the details, for pasting into a support request. */

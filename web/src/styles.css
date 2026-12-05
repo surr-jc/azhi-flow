@@ -1642,10 +1642,9 @@ button.small::after, .sd-tabs button::after, .seg button::after, .chip-link::aft
 [data-tip]:focus-visible::before { opacity: 1; }
 @media (hover: hover) { [data-tip]:hover::before { opacity: 1; } }
 .rail [data-tip]::before { left: calc(100% + 8px); top: 50%; transform: translateY(-50%); }
-.skeleton { display: grid; gap: 8px; margin: 8px 0; }
-.skeleton i { display: block; height: 16px; border-radius: 6px; background: var(--idle-bg); }
-.skeleton i:nth-child(2) { width: 80%; }
-.skeleton i:nth-child(3) { width: 60%; }
+.section-loading { display: grid; place-items: center; min-height: 72px; margin: 8px 0; }
+.inline-loading { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; }
+.section-loading svg, .inline-loading svg { color: var(--accent); flex: none; }
 .confirm-text { margin: 0; }
 button.danger.solid { background: var(--bad); border-color: var(--bad); color: var(--panel); font-weight: 600; }
 .error .copy-details { margin-left: 8px; }

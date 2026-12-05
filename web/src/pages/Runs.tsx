@@ -4,7 +4,7 @@ import { api, atLeast, TERMINAL, type Overview, type RunRow, type RunStats, type
 import { useMe } from '../App';
 import { Icon } from '../icons';
 import { Link, useRoute } from '../router';
-import { ago, ErrorNote, money, num, PageHead, stateTone, useConfirm, when } from '../ui';
+import { ago, ErrorNote, Loading, money, num, PageHead, stateTone, useConfirm, when } from '../ui';
 
 /** Shown only when something is waiting on the signed-in person, so an idle system stays quiet. */
 function NeedsYou({ o }: { o: Overview }) {
@@ -70,7 +70,7 @@ function RunNote({ r }: { r: RunRow }) {
 /** Subworkflow runs of an expanded parent, from the parent's run detail. */
 function ChildRows({ id, open }: { id: string; open: (id: string) => void }) {
   const d = useQuery({ queryKey: ['run', id], queryFn: () => api<{ children: Array<{ id: string; state: string; trigger: string; created_at: string; ended_at: string | null; workflow: string; version: number }> }>(`/v1/runs/${encodeURIComponent(id)}`) });
-  if (!d.data) return <tr className="rt-child"><td colSpan={8} className="muted">{d.error ? 'Could not load subworkflow runs.' : 'Loading subworkflow runs…'}</td></tr>;
+  if (!d.data) return <tr className="rt-child"><td colSpan={8} className="muted">{d.error ? 'Could not load subworkflow runs.' : <Loading variant="inline" label="Loading subworkflow runs…" />}</td></tr>;
   return (
     <>
       {d.data.children.map((c) => (

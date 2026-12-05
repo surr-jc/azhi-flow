@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useState, type FormEvent, type ReactNode } f
 import { api, ApiError, atLeast, getToken, setToken, type Alert, type Me } from './api';
 import { BrandLogo, BrandMark } from './brand';
 import { Assistant } from './components/Assistant';
-import { LogoTraceLoader } from './components/LogoTraceLoader';
+import { Loading } from './ui';
 import { ApprovalsBell, ProfileMenu } from './components/ProfileMenu';
 import { Icon } from './icons';
 import { Link, match, useRoute } from './router';
@@ -192,7 +192,7 @@ function Page({ path }: { path: string }): ReactNode {
   if (path === '/ui/workflows/import') return <ImportBundle />;
   if (path === '/ui/workflows/new') return <WorkflowBuilder />;
   if ((m = match('/ui/workflows/:slug', path))) return <WorkflowPage slug={m.slug!} />;
-  if ((m = match('/ui/workflows/:slug/edit', path))) return <Suspense fallback={<div className="page-loading"><LogoTraceLoader size={56} /></div>}><WorkflowEditor slug={m.slug!} /></Suspense>;
+  if ((m = match('/ui/workflows/:slug/edit', path))) return <Suspense fallback={<Loading variant="page" />}><WorkflowEditor slug={m.slug!} /></Suspense>;
   if (path === '/ui/examples' || path.startsWith('/ui/examples/')) return <Examples />;
   if (path === '/ui/schedules') return <Schedules />;
   if (path === '/ui/workers') return <Workers />;
