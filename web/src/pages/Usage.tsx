@@ -60,7 +60,7 @@ function UsageBody({ data, budgets }: { data: UsageSummary; budgets: Budget[] })
         <div className="stat"><span className="stat-label">Runs with agent steps</span><span className="stat-value">{num(t.runs)}</span><span className="stat-hint">{num(t.turns)} model turns</span></div>
       </div>
       <WorkflowEconomics data={data} copilot={copilot} />
-      {data.copilot ? <CopilotCredits c={data.copilot} budgets={budgets} /> : null}
+      {data.copilot ? <CopilotCredits c={data.copilot} budgets={budgets} /> : <CopilotSetup />}
       <div className="gv-pair">
         <PricingCoverage data={data} pricedPct={pricedPct} />
         <TokenSplit t={t} />
@@ -123,7 +123,6 @@ function Spark({ series, days, label }: { series: UsageSummary['cost_per_run_ser
  */
 function CopilotCredits({ c, budgets }: { c: NonNullable<UsageSummary['copilot']>; budgets: Budget[] }) {
   const me = useMe();
-  const qc = useQueryClient();
   const admin = atLeast(me.data?.role, 'admin');
   const limitRow = budgets.find((b) => b.unit === 'copilot_credits' && b.workflow === null && b.period === 'month');
   const limit = limitRow?.limit ?? null;
@@ -131,18 +130,6 @@ function CopilotCredits({ c, budgets }: { c: NonNullable<UsageSummary['copilot']
   const projected = c.days_elapsed >= 3 && c.credits_month !== null ? (used / c.days_elapsed) * c.days_in_month : null;
   const pct = limit ? Math.round((used / limit) * 100) : null;
   const tone = pct === null ? '' : pct >= 100 ? 'bad' : pct >= 80 ? 'warn' : '';
-  const [value, setValue] = useState('');
-  const save = useMutation({
-    mutationFn: () => api('/v1/budgets', { method: 'PUT', body: { workflow: null, period: 'month', unit: 'copilot_credits', limit: Number(value) } }),
-    onSuccess: () => {
-      setValue('');
-      for (const key of ['budgets', 'alerts', 'plan']) void qc.invalidateQueries({ queryKey: [key] });
-    },
-  });
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    save.mutate();
-  };
   const top = c.by_workflow[0]?.credits ?? 0;
   return (
     <Panel title="GitHub Copilot AI credits" action={limitRow ? <span className="muted small" title={when(limitRow.resets_at)}>resets {ago(limitRow.resets_at)}</span> : undefined}>
@@ -173,18 +160,51 @@ function CopilotCredits({ c, budgets }: { c: NonNullable<UsageSummary['copilot']
               ))}
             </ul>
           )}
-          {admin ? (
-            <form onSubmit={submit} className="gv-form">
-              <div className="gv-form-row">
-                <label className="lbl"><span>Monthly credits</span><input type="number" min="1" step="1" placeholder="1500" value={value} onChange={(e) => setValue(e.target.value)} required /></label>
-                <button type="submit" className="primary" disabled={save.isPending || !value}>Save credit limit</button>
-              </div>
-              <ErrorNote error={save.error} />
-            </form>
-          ) : null}
+          {admin ? <CreditLimitForm /> : null}
         </div>
       </div>
     </Panel>
+  );
+}
+
+/**
+ * Before any Copilot use or credit limit there is nothing to chart, but an admin may want a cap in place before
+ * the first Copilot run, so admins get the form on its own. Others see nothing until there is something to show.
+ */
+function CopilotSetup() {
+  const me = useMe();
+  if (!atLeast(me.data?.role, 'admin')) return null;
+  return (
+    <Panel title="GitHub Copilot AI credits">
+      <p className="muted small gv-lede">No Copilot use yet. Set a monthly limit in AI credits now and new runs with a Copilot step are refused once it is used up. It is separate from the spend limits in dollars.</p>
+      <CreditLimitForm />
+    </Panel>
+  );
+}
+
+/** The workspace's monthly Copilot credit limit (admin). Saving refreshes the usage summary so the full section appears. */
+function CreditLimitForm() {
+  const qc = useQueryClient();
+  const [value, setValue] = useState('');
+  const save = useMutation({
+    mutationFn: () => api('/v1/budgets', { method: 'PUT', body: { workflow: null, period: 'month', unit: 'copilot_credits', limit: Number(value) } }),
+    onSuccess: () => {
+      setValue('');
+      for (const key of ['budgets', 'alerts', 'plan', 'usage']) void qc.invalidateQueries({ queryKey: [key] });
+    },
+  });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    save.mutate();
+  };
+  return (
+    <form onSubmit={submit} className="gv-form">
+      <div className="gv-form-row">
+        <label className="lbl"><span>Monthly credits</span><input type="number" min="1" step="1" placeholder="1500" value={value} onChange={(e) => setValue(e.target.value)} required /></label>
+        <button type="submit" className="primary" disabled={save.isPending || !value}>Save credit limit</button>
+      </div>
+      <ErrorNote error={save.error} />
+    </form>
   );
 }
 

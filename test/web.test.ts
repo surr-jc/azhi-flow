@@ -256,14 +256,15 @@ describe.skipIf(!up)('mission control', () => {
     await page.close();
   });
 
-  it('shows the Copilot AI credits section once a credit limit exists and changes it from the browser', async () => {
-    const made = await h.api.put<any>('/v1/budgets', { workflow: null, period: 'month', unit: 'copilot_credits', limit: 1000 });
+  it('lets an admin set the first Copilot credit limit before any Copilot use, then shows the full section', async () => {
     const page = await open('/ui/usage');
-    await page.getByRole('heading', { name: 'GitHub Copilot AI credits' }).waitFor();
+    await page.getByText('No Copilot use yet.', { exact: false }).waitFor();
     await page.getByLabel('Monthly credits').fill('1500');
     await page.getByRole('button', { name: 'Save credit limit' }).click();
+    await page.getByText('Credits by workflow').waitFor();
     await page.locator('.gv-limit', { hasText: 'of 1,500 AI credits' }).waitFor();
-    expect(await h.api.get<any[]>('/v1/budgets')).toEqual(expect.arrayContaining([expect.objectContaining({ unit: 'copilot_credits', limit: 1500 })]));
+    const made = (await h.api.get<any[]>('/v1/budgets')).find((b) => b.unit === 'copilot_credits');
+    expect(made).toMatchObject({ workflow: null, period: 'month', limit: 1500 });
     await h.api.del(`/v1/budgets/${made.id}`);
     await page.close();
   });
