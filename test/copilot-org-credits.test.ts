@@ -28,7 +28,7 @@ describe('copilot organization credits', () => {
       seen.push(`${url.pathname}${url.search} ${req.headers.authorization === 'token gho_test' ? 'auth' : 'noauth'}`);
       const p = url.pathname.replace(/^\/api\/v3/, '');
       if (p === '/user') return json(res, 200, { login: 'azhi-bot' });
-      if (p === '/copilot_internal/user') return json(res, 200, { organization_login_list: ['acme'] });
+      if (p === '/copilot_internal/user') return json(res, 200, { organization_login_list: ['acme'], copilot_plan: 'business', quota_reset_date: '2027-01-01', quota_snapshots: { chat: { unlimited: true }, premium_interactions: { entitlement: 300, remaining: 120, unlimited: false } } });
       if (p === '/orgs/acme/copilot/billing') return json(res, 200, { plan_type: 'business', seat_breakdown: { total: 10 } });
       if (p === '/organizations/acme/settings/billing/ai_credit/usage') {
         if (url.searchParams.get('user') === 'azhi-bot') return json(res, 200, { usageItems: [{ grossQuantity: 300 }] });
@@ -63,9 +63,11 @@ describe('copilot organization credits', () => {
     expect(c).toMatchObject({ org: 'other', org_source: 'setting', login: 'azhi-bot', pool: null, org_used: null, azhi_used: null });
     expect(c.problems.join(' ')).toMatch(/refused the Copilot seats for other \(403\).*admin/);
     expect(JSON.stringify(c)).not.toContain('gho_test');
+    // The sign-in's own allowance needs no admin, so it is still there (the figure the run page shows).
+    expect(c.account).toEqual({ plan: 'business', reset_date: '2027-01-01', quotas: [{ name: 'premium_interactions', entitlement: 300, used: 180, remaining: 120 }] });
   });
 
   it('says what is missing without a Copilot sign-in', async () => {
-    expect(await copilotOrgCredits(ctx, 'ws_none')).toMatchObject({ org: null, pool: null, org_used: null, problems: [expect.stringMatching(/No GitHub Copilot sign-in/)] });
+    expect(await copilotOrgCredits(ctx, 'ws_none')).toMatchObject({ org: null, pool: null, org_used: null, account: null, problems: [expect.stringMatching(/No GitHub Copilot sign-in/)] });
   });
 });

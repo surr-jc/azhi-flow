@@ -89,7 +89,8 @@ minute) with the workspace's Copilot sign-in (`github-copilot-token`):
 - used: `GET /organizations/{org}/settings/billing/ai_credit/usage` for this month, for the
   organization and with `user=` the sign-in's login (what GitHub billed to Azhi Flow).
 
-The usage endpoint needs an organization admin. Anything GitHub withholds stays null with a reason
+Both organization endpoints need an organization admin. Without one, the section shows the
+sign-in's own allowance from `copilot_internal/user` (as the run page does), which needs no admin. Anything GitHub withholds stays null with a reason
 in `problems`, never a token. The server pool size (`AZHI_COPILOT_CREDIT_POOL`) is only a fallback
 when GitHub gives no seats, and refuses nothing.
 

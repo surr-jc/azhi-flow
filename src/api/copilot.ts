@@ -276,6 +276,11 @@ export interface CopilotOrgCredits {
   /** Billed AI credits this month, as GitHub reports them: the whole organization, and Azhi Flow's account. */
   org_used: number | null;
   azhi_used: number | null;
+  /**
+   * The sign-in's own Copilot allowance as GitHub reports it to that account (copilot_internal/user, the figure the
+   * run page shows). Needs no organization admin, so it is what is known when the organization figures are refused.
+   */
+  account: { plan: string | null; reset_date: string | null; quotas: Array<{ name: string; entitlement: number | null; used: number | null; remaining: number | null }> } | null;
   month: string;
   fetched_at: string;
   /** Why a figure is missing; never a token or a response body. */
@@ -304,7 +309,7 @@ export async function copilotOrgCredits(ctx: AppContext, workspaceId: string, fr
   const year = now.getUTCFullYear(), month = now.getUTCMonth() + 1;
   const out: CopilotOrgCredits = {
     org: setting.org ?? null, org_source: setting.org ? 'setting' : null, login: null, plan: null, seats: null, per_seat: null, pool: null,
-    org_used: null, azhi_used: null, month: `${year}-${String(month).padStart(2, '0')}`, fetched_at: now.toISOString(), problems: [],
+    org_used: null, azhi_used: null, account: null, month: `${year}-${String(month).padStart(2, '0')}`, fetched_at: now.toISOString(), problems: [],
   };
   const s = await resolveSecret(ctx, workspaceId, 'github-copilot-token');
   if (!s) {
@@ -329,7 +334,15 @@ export async function copilotOrgCredits(ctx: AppContext, workspaceId: string, fr
     }
   };
 
-  const me = await get('/user');
+  const [me, allowance] = await Promise.all([get('/user'), copilotQuota(ctx, si.token, si.enterprise)]);
+  if (allowance.ok) {
+    out.account = {
+      plan: allowance.plan ?? null,
+      reset_date: allowance.reset_date ?? null,
+      // Metered allowances only: an unlimited one has nothing to count against.
+      quotas: allowance.quotas.filter((q) => !q.unlimited && q.entitlement).map(({ name, entitlement, used, remaining }) => ({ name, entitlement, used, remaining })),
+    };
+  } else out.problems.push(allowance.message);
   if (me.json && typeof me.json.login === 'string') out.login = me.json.login;
   else out.problems.push(`GitHub did not say which account the Copilot sign-in is (${me.message}).`);
 

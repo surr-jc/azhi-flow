@@ -61,7 +61,7 @@ function UsageBody({ data, budgets }: { data: UsageSummary; budgets: Budget[] })
         <div className="stat"><span className="stat-label">Runs with agent steps</span><span className="stat-value">{num(t.runs)}</span><span className="stat-hint">{num(t.turns)} model turns</span></div>
       </div>
       <WorkflowEconomics data={data} copilot={copilot} />
-      {data.copilot || live.data?.org_used != null || live.data?.pool != null ? <CopilotCredits c={data.copilot} live={live.data} budgets={budgets} /> : <CopilotSetup live={live.data} />}
+      {data.copilot || live.data?.org_used != null || live.data?.pool != null || live.data?.account?.quotas.length ? <CopilotCredits c={data.copilot} live={live.data} budgets={budgets} /> : <CopilotSetup live={live.data} />}
       <div className="gv-pair">
         <PricingCoverage data={data} pricedPct={pricedPct} />
         <TokenSplit t={t} />
@@ -122,6 +122,7 @@ function Spark({ series, days, label }: { series: UsageSummary['cost_per_run_ser
 interface OrgCredits {
   org: string | null; org_source: 'setting' | 'sign_in' | null; login: string | null; plan: string | null;
   seats: number | null; per_seat: number | null; pool: number | null; org_used: number | null; azhi_used: number | null;
+  account: { plan: string | null; reset_date: string | null; quotas: Array<{ name: string; entitlement: number | null; used: number | null; remaining: number | null }> } | null;
   month: string; fetched_at: string; problems: string[];
 }
 
@@ -134,9 +135,15 @@ function CopilotCredits({ c, live, budgets }: { c: UsageSummary['copilot']; live
   const me = useMe();
   const admin = atLeast(me.data?.role, 'admin');
   const cap = budgets.find((b) => b.unit === 'copilot_credits' && b.workflow === null && b.period === 'month');
-  const pool = live?.pool ?? c?.pool ?? null;
+  // The organization's figures need an organization admin; without them, the sign-in's own allowance (the figure the
+  // run page shows) is what GitHub gives live, so the meter follows that instead.
+  const acct = live?.org_used == null ? live?.account?.quotas.find((q) => q.used !== null) ?? null : null;
+  const unit = acct ? acct.name.replace(/_/g, ' ') : 'credits';
+  const who = acct ? live?.login ?? 'the Copilot sign-in' : live?.org ?? 'the organization';
+  const pool = acct ? acct.entitlement : live?.pool ?? c?.pool ?? null;
   const poolLive = live?.pool !== null && live?.pool !== undefined;
-  const used = live?.org_used ?? null;
+  const used = acct ? acct.used : live?.org_used ?? null;
+  const billed = live?.azhi_used ?? acct?.used ?? null;
   const days = c ?? daysOfMonth();
   const projected = used !== null && days.days_elapsed >= 3 ? (used / days.days_elapsed) * days.days_in_month : null;
   const pct = pool && used !== null ? Math.round((used / pool) * 100) : null;
@@ -148,33 +155,34 @@ function CopilotCredits({ c, live, budgets }: { c: UsageSummary['copilot']; live
       <p className="muted small gv-lede">
         The pool and the credits used are read live from GitHub with Azhi Flow's Copilot sign-in. The organization's pool is shared by everyone with a seat, so most of it may be used outside Azhi Flow.
       </p>
-      {live?.problems.length ? <ul className="gv-problems small">{live.problems.map((m) => <li key={m}>{m}</li>)}</ul> : null}
+      {acct ? <p className="small gv-cap">GitHub gives organization totals only to an organization admin, so this shows the allowance of Azhi Flow's Copilot sign-in, live from GitHub, as the run page does.</p> : null}
+      {live?.problems.length ? <ul className={`gv-problems small${acct ? ' muted' : ''}`}>{live.problems.map((m) => <li key={m}>{m}</li>)}</ul> : null}
       <div className="gv-credit">
         <div className="gv-credit-main">
           <p className="gv-credit-figure">
             <strong>{used === null ? '—' : credits1(used)}</strong>{' '}
-            <span className="muted">{pool ? `of ${credits1(pool)} credits used by ${live?.org ?? 'the organization'} this month${pct !== null ? ` (${pct}%)` : ''}` : `credits used by ${live?.org ?? 'the organization'} this month`}</span>
+            <span className="muted">{pool ? `of ${credits1(pool)} ${unit} used by ${who} this month${pct !== null ? ` (${pct}%)` : ''}` : `${unit} used by ${who} this month`}</span>
           </p>
           {pool && used !== null ? (
-            <div className={`meter gv-meter gv-credit-meter ${tone}`} role="meter" aria-valuemin={0} aria-valuemax={pool} aria-valuenow={Math.min(used, pool)} aria-label={`${credits1(used)} of ${credits1(pool)} pooled Copilot AI credits used${projected !== null ? `, projected ${credits1(projected)} by the end of the month` : ''}`}>
+            <div className={`meter gv-meter gv-credit-meter ${tone}`} role="meter" aria-valuemin={0} aria-valuemax={pool} aria-valuenow={Math.min(used, pool)} aria-label={`${credits1(used)} of ${credits1(pool)} ${acct ? unit : 'pooled Copilot AI credits'} used${projected !== null ? `, projected ${credits1(projected)} by the end of the month` : ''}`}>
               {projected !== null ? <span className="projection" style={{ width: `${Math.min(100, (projected / pool) * 100)}%` }} /> : null}
               <span className={tone} style={{ width: `${Math.min(100, pct ?? 0)}%` }} />
               <i className="tick" aria-hidden="true" />
             </div>
           ) : null}
           <p className="muted small">
-            {poolLive ? `Pool: ${live!.seats} ${live!.plan ?? ''} seats × ${credits1(live!.per_seat!)} credits, from GitHub.` : c?.pool ? `Pool: ${credits1(c.pool)} credits as configured on the server (GitHub did not give the seats).` : 'The pool is unknown until GitHub gives the seats.'}
+            {acct ? `Allowance: ${credits1(pool ?? 0)} ${unit}${live?.account?.plan ? ` on the ${live.account.plan} plan` : ''}${acct.remaining !== null ? `, ${credits1(acct.remaining)} left` : ''}${live?.account?.reset_date ? `, resets ${new Date(live.account.reset_date).toLocaleDateString()}` : ''}. From GitHub.` : poolLive ? `Pool: ${live!.seats} ${live!.plan ?? ''} seats × ${credits1(live!.per_seat!)} credits, from GitHub.` : c?.pool ? `Pool: ${credits1(c.pool)} credits as configured on the server (GitHub did not give the seats).` : 'The pool is unknown until GitHub gives the seats.'}
           </p>
           <div className="stats gv-credit-tiles">
             <div className="stat">
               <span className="stat-label">Azhi Flow, billed by GitHub</span>
-              <span className="stat-value">{live?.azhi_used === null || live?.azhi_used === undefined ? '—' : credits1(live.azhi_used)}</span>
-              <span className="stat-hint">{live?.login ? `account ${live.login}${pool && live.azhi_used !== null ? ` · ${Math.round((live.azhi_used / pool) * 1000) / 10}% of the pool` : ''}` : 'account unknown'}</span>
+              <span className="stat-value">{billed === null ? '—' : credits1(billed)}</span>
+              <span className="stat-hint">{live?.login ? `account ${live.login}${pool && billed !== null ? ` · ${Math.round((billed / pool) * 1000) / 10}% of the ${acct ? 'allowance' : 'pool'}` : ''}` : 'account unknown'}</span>
             </div>
             <div className="stat">
               <span className="stat-label">Projected by month end</span>
               <span className="stat-value">{projected === null ? '—' : credits1(projected)}</span>
-              <span className="stat-hint">{projected === null ? 'needs three days of data' : pool && projected > pool ? 'passes the pool' : 'organization, at the current pace'}</span>
+              <span className="stat-hint">{projected === null ? 'needs three days of data' : pool && projected > pool ? `passes the ${acct ? 'allowance' : 'pool'}` : `${acct ? 'this sign-in' : 'organization'}, at the current pace`}</span>
             </div>
             <div className="stat">
               <span className="stat-label">Credits per Azhi Flow run</span>
