@@ -1,3 +1,4 @@
+import { round } from '../agents/copilot-pricing.js';
 import { categoryOf, tagsOf } from '../definition/category.js';
 import { AzhiError, ErrorClass } from '../lib/errors.js';
 import { pendingApprovals } from './alerts.js';
@@ -111,23 +112,113 @@ export async function workflowVersions(ctx: AppContext, workspaceId: string, slu
   ).rows;
 }
 
+const SCOPE = `FROM usage_records u JOIN runs r ON r.id = u.run_id JOIN workflow_versions v ON v.id = r.workflow_version_id JOIN workflows w ON w.id = v.workflow_id`;
+const per = (n: number | null, d: number) => (d > 0 && n !== null ? n / d : null);
+
+/**
+ * Measured model usage for the Usage page. Unknown stays null: no runs means no cost per run, no priced
+ * tokens means no cost per token, and a total with unpriced turns is a lower bound (`complete: false`).
+ * `by_day` and `by_workflow` keep their shape because the overview reads them too.
+ */
 export async function usageSummary(ctx: AppContext, workspaceId: string, days: number) {
-  const [byDay, byWorkflow] = await Promise.all([
+  const window = `u.at >= now() - make_interval(days => $2)`;
+  const previous = `u.at >= now() - make_interval(days => $2 * 2) AND u.at < now() - make_interval(days => $2)`;
+  const totals = (when: string) =>
+    ctx.pool.query(
+      `SELECT count(*)::int AS turns, count(*) FILTER (WHERE u.cost_label='unavailable')::int AS unpriced, count(DISTINCT u.run_id)::int AS runs,
+         COALESCE(SUM(u.cost),0)::float8 AS cost, SUM(u.input_tokens)::float8 AS input_tokens, SUM(u.output_tokens)::float8 AS output_tokens, SUM(u.credits)::float8 AS credits,
+         SUM(u.cost) FILTER (WHERE u.cost_label<>'unavailable')::float8 AS priced_cost,
+         SUM(u.input_tokens + u.output_tokens) FILTER (WHERE u.cost_label<>'unavailable')::float8 AS priced_tokens
+       FROM usage_records u WHERE u.workspace_id=$1 AND ${when}`,
+      [workspaceId, days],
+    );
+  const [byDay, byWorkflow, prevByWorkflow, series, unpriced, now, prev, month, monthByWorkflow, creditBudget] = await Promise.all([
     ctx.pool.query(
       `SELECT to_char(u.at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, count(*)::int AS turns, count(*) FILTER (WHERE u.cost_label='unavailable')::int AS unpriced,
          COALESCE(SUM(u.cost),0)::float8 AS cost, SUM(u.input_tokens)::float8 AS input_tokens, SUM(u.output_tokens)::float8 AS output_tokens, SUM(u.credits)::float8 AS credits
-       FROM usage_records u WHERE u.workspace_id=$1 AND u.at >= now() - make_interval(days => $2) GROUP BY 1 ORDER BY 1`,
+       FROM usage_records u WHERE u.workspace_id=$1 AND ${window} GROUP BY 1 ORDER BY 1`,
       [workspaceId, days],
     ),
     ctx.pool.query(
       `SELECT w.slug AS workflow, count(DISTINCT u.run_id)::int AS runs, count(*)::int AS turns, count(*) FILTER (WHERE u.cost_label='unavailable')::int AS unpriced,
          COALESCE(SUM(u.cost),0)::float8 AS cost, SUM(u.input_tokens)::float8 AS input_tokens, SUM(u.output_tokens)::float8 AS output_tokens, SUM(u.credits)::float8 AS credits
-       FROM usage_records u JOIN runs r ON r.id = u.run_id JOIN workflow_versions v ON v.id = r.workflow_version_id JOIN workflows w ON w.id = v.workflow_id
-       WHERE u.workspace_id=$1 AND u.at >= now() - make_interval(days => $2) GROUP BY 1 ORDER BY cost DESC`,
+       ${SCOPE} WHERE u.workspace_id=$1 AND ${window} GROUP BY 1 ORDER BY cost DESC`,
       [workspaceId, days],
     ),
+    ctx.pool.query(
+      `SELECT w.slug AS workflow, count(DISTINCT u.run_id)::int AS runs, COALESCE(SUM(u.cost),0)::float8 AS cost ${SCOPE} WHERE u.workspace_id=$1 AND ${previous} GROUP BY 1`,
+      [workspaceId, days],
+    ),
+    ctx.pool.query(
+      `SELECT w.slug AS workflow, to_char(u.at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, COALESCE(SUM(u.cost),0)::float8 AS cost, count(DISTINCT u.run_id)::int AS runs
+       ${SCOPE} WHERE u.workspace_id=$1 AND ${window} GROUP BY 1, 2 ORDER BY 1, 2`,
+      [workspaceId, days],
+    ),
+    ctx.pool.query(
+      `SELECT u.provider, u.model, count(*)::int AS turns, array_agg(DISTINCT w.slug) AS workflows ${SCOPE}
+       WHERE u.workspace_id=$1 AND ${window} AND u.cost_label='unavailable' GROUP BY 1, 2 ORDER BY turns DESC, 1, 2`,
+      [workspaceId, days],
+    ),
+    totals(window),
+    totals(previous),
+    ctx.pool.query(
+      `SELECT SUM(u.credits)::float8 AS credits, count(DISTINCT u.run_id) FILTER (WHERE u.credits IS NOT NULL)::int AS runs
+       FROM usage_records u WHERE u.workspace_id=$1 AND u.at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AND $2::int > 0`,
+      [workspaceId, days],
+    ),
+    ctx.pool.query(
+      `SELECT w.slug AS workflow, SUM(u.credits)::float8 AS credits ${SCOPE}
+       WHERE u.workspace_id=$1 AND u.credits IS NOT NULL AND u.at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AND $2::int > 0
+       GROUP BY 1 ORDER BY credits DESC`,
+      [workspaceId, days],
+    ),
+    ctx.pool.query(`SELECT 1 FROM budgets WHERE workspace_id=$1 AND unit='copilot_credits' AND $2::int > 0 LIMIT 1`, [workspaceId, days]),
   ]);
-  return { days, by_day: byDay.rows, by_workflow: byWorkflow.rows };
+  const prevRuns = new Map(prevByWorkflow.rows.map((r) => [r.workflow as string, r]));
+  const summarise = (t: Record<string, any>) => ({
+    cost: t.cost as number,
+    complete: t.unpriced === 0,
+    turns: t.turns as number,
+    unpriced: t.unpriced as number,
+    runs: t.runs as number,
+    input_tokens: t.input_tokens as number | null,
+    output_tokens: t.output_tokens as number | null,
+    credits: t.credits === null ? null : round(t.credits, 3),
+    cost_per_run: per(t.turns ? t.cost : null, t.runs),
+    cost_per_mtok: t.priced_tokens ? (t.priced_cost / t.priced_tokens) * 1e6 : null,
+  });
+  const nowTotals = summarise(now.rows[0]);
+  const prevTotals = summarise(prev.rows[0]);
+  const at = new Date();
+  const monthCredits: number | null = month.rows[0].credits === null ? null : round(month.rows[0].credits, 3);
+  const showCopilot = monthCredits !== null || nowTotals.credits !== null || creditBudget.rowCount! > 0;
+  return {
+    days,
+    by_day: byDay.rows,
+    by_workflow: byWorkflow.rows.map((w) => {
+      const before = prevRuns.get(w.workflow);
+      return {
+        ...w,
+        cost_per_run: per(w.turns ? w.cost : null, w.runs),
+        turns_per_run: per(w.turns, w.runs),
+        priced_pct: w.turns ? round(((w.turns - w.unpriced) / w.turns) * 100, 1) : null,
+        prev_cost_per_run: before ? per(before.cost, before.runs) : null,
+      };
+    }),
+    totals: { ...nowTotals, previous: { cost_per_run: prevTotals.cost_per_run, cost_per_mtok: prevTotals.cost_per_mtok } },
+    cost_per_run_series: series.rows,
+    unpriced_models: unpriced.rows.map((r) => ({ provider: r.provider, model: r.model, turns: r.turns, workflows: [...(r.workflows as string[])].sort() })),
+    copilot: showCopilot
+      ? {
+          credits_month: monthCredits,
+          runs_month: month.rows[0].runs as number,
+          by_workflow: monthByWorkflow.rows.map((r) => ({ workflow: r.workflow as string, credits: round(r.credits, 3) })),
+          days_elapsed: at.getUTCDate(),
+          days_in_month: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 0)).getUTCDate(),
+          pool: ctx.settings.copilotCreditPool ?? null,
+        }
+      : null,
+  };
 }
 
 export async function auditLog(ctx: AppContext, workspaceId: string, q: { limit: number; before?: number }) {
