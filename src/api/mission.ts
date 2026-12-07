@@ -191,18 +191,18 @@ export function registerMissionRoutes(app: FastifyInstance, ctx: AppContext) {
   app.put('/v1/budgets', async (req) => {
     const p = user(req);
     requireRole(p, 'admin');
-    const b = z.object({ workflow: z.string().nullable().default(null), period: z.enum(['day', 'month']), limit: z.number().positive().max(1_000_000) }).parse(req.body);
+    const b = z.object({ workflow: z.string().nullable().default(null), period: z.enum(['day', 'month']), unit: z.enum(['usd', 'copilot_credits']).default('usd'), limit: z.number().positive().max(1_000_000) }).parse(req.body);
     let workflowId: string | null = null;
     if (b.workflow) {
       workflowId = (await ctx.pool.query(`SELECT id FROM workflows WHERE workspace_id=$1 AND slug=$2`, [p.workspaceId, b.workflow])).rows[0]?.id ?? null;
       if (!workflowId) throw new AzhiError(ErrorClass.invalidInput, `workflow ${b.workflow} not found`);
     }
     const r = await ctx.pool.query(
-      `INSERT INTO budgets(id, workspace_id, workflow_id, period, limit_amount, created_by) VALUES ($1,$2,$3,$4,$5,$6)
-       ON CONFLICT (workspace_id, workflow_id, period) DO UPDATE SET limit_amount=$5 RETURNING id`,
-      [newId('bud'), p.workspaceId, workflowId, b.period, b.limit, p.userId],
+      `INSERT INTO budgets(id, workspace_id, workflow_id, period, unit, limit_amount, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)
+       ON CONFLICT (workspace_id, workflow_id, period, unit) DO UPDATE SET limit_amount=$6 RETURNING id`,
+      [newId('bud'), p.workspaceId, workflowId, b.period, b.unit, b.limit, p.userId],
     );
-    await audit(ctx, p.workspaceId, p.userId, 'budget.changed', { id: r.rows[0].id, workflow: b.workflow, period: b.period, limit: b.limit });
+    await audit(ctx, p.workspaceId, p.userId, 'budget.changed', { id: r.rows[0].id, workflow: b.workflow, period: b.period, unit: b.unit, limit: b.limit });
     return (await budgetStatus(ctx, p.workspaceId)).find((x) => x.id === r.rows[0].id);
   });
 

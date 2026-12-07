@@ -73,6 +73,12 @@ bound. Once a limit is used up, the run plan of every workflow with agent steps 
 and audited (`schedule.occurrence_refused`) instead of retried. Test runs still work. Alerts
 fire at 80% and at 100%.
 
+A limit has a `unit`: `usd` (default) or `copilot_credits`. A credit limit sums the GitHub Copilot
+AI credits recorded on each turn (`usage_records.credits`), is never converted to dollars, and
+holds back only runs with a Copilot agent step; money limits still hold back every workflow with
+agent steps. A money limit and a credit limit can exist for the same scope. The optional server
+pool size (`AZHI_COPILOT_CREDIT_POOL`) is shown on the Usage page for reference and refuses nothing.
+
 ## New API endpoints
 
 All read endpoints are workspace-scoped and need a user token; writes reuse existing endpoints.
@@ -82,7 +88,8 @@ All read endpoints are workspace-scoped and need a user token; writes reuse exis
 - `GET /v1/approvals?state=pending`: waiting approvals across runs, with the node's role,
   decision schema, message, payload and expiry. Deciding still uses `POST /v1/runs/:id/approvals`.
 - `GET /v1/runs?state=&workflow=&before=`: filters and paging on the existing list.
-- `GET /v1/usage/summary?days=`: spend and tokens by day and workflow.
+- `GET /v1/usage/summary?days=`: spend and tokens by day and workflow, plus totals, cost per run
+  against the period before, cost per run by day, unpriced models and this month's Copilot credits.
 - `GET /v1/audit?limit=&before=`: audit events (role admin).
 - `GET /v1/alerts/history`, `GET|PUT /v1/settings/alerts`, `POST /v1/settings/alerts/test`.
 - `GET|PUT /v1/budgets`, `DELETE /v1/budgets/:id`.
