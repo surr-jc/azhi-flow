@@ -344,6 +344,9 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 .gv-meter span.bad { background: var(--bad); }
 .gv-form { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
 .gv-form-title { margin: 0 0 12px; font-size: var(--t-body); font-weight: 600; }
+.gv-problems { margin: 0 0 12px; padding-left: 18px; color: var(--warn); }
+.gv-problems li + li { margin-top: 4px; }
+.gv-cap { margin: 12px 0; }
 .gv-form-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
 .gv-form-row .lbl { min-width: 160px; }
 .gv-form-row input { width: 160px; }

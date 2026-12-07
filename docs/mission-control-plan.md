@@ -76,8 +76,22 @@ fire at 80% and at 100%.
 A limit has a `unit`: `usd` (default) or `copilot_credits`. A credit limit sums the GitHub Copilot
 AI credits recorded on each turn (`usage_records.credits`), is never converted to dollars, and
 holds back only runs with a Copilot agent step; money limits still hold back every workflow with
-agent steps. A money limit and a credit limit can exist for the same scope. The optional server
-pool size (`AZHI_COPILOT_CREDIT_POOL`) is shown on the Usage page for reference and refuses nothing.
+agent steps. A money limit and a credit limit can exist for the same scope. On the Usage page the
+credit limit is "Azhi Flow cap": optional, and measured on Azhi Flow's own credits.
+
+The organization's credits are read live from GitHub (`GET /v1/copilot/org-credits`, kept for a
+minute) with the workspace's Copilot sign-in (`github-copilot-token`):
+
+- organization: `settings.copilot_billing.org` if an admin set it (`PUT /v1/settings/copilot-billing`,
+  audited), else the sign-in's only Copilot organization;
+- pool: seats from `GET /orgs/{org}/copilot/billing` times the plan's included credits per seat
+  (Business 1,900, Enterprise 3,900); GitHub has no endpoint for the pool itself;
+- used: `GET /organizations/{org}/settings/billing/ai_credit/usage` for this month, for the
+  organization and with `user=` the sign-in's login (what GitHub billed to Azhi Flow).
+
+The usage endpoint needs an organization admin. Anything GitHub withholds stays null with a reason
+in `problems`, never a token. The server pool size (`AZHI_COPILOT_CREDIT_POOL`) is only a fallback
+when GitHub gives no seats, and refuses nothing.
 
 ## New API endpoints
 

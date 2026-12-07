@@ -45,6 +45,7 @@ export function Usage() {
 }
 
 function UsageBody({ data, budgets }: { data: UsageSummary; budgets: Budget[] }) {
+  const live = useQuery({ queryKey: ['copilot-org'], queryFn: () => api<OrgCredits>('/v1/copilot/org-credits'), refetchInterval: 60_000, retry: false });
   const t = data.totals;
   const copilot = data.by_workflow.some((w) => w.credits !== null);
   const perRun = change(t.cost_per_run, t.previous.cost_per_run);
@@ -60,7 +61,7 @@ function UsageBody({ data, budgets }: { data: UsageSummary; budgets: Budget[] })
         <div className="stat"><span className="stat-label">Runs with agent steps</span><span className="stat-value">{num(t.runs)}</span><span className="stat-hint">{num(t.turns)} model turns</span></div>
       </div>
       <WorkflowEconomics data={data} copilot={copilot} />
-      {data.copilot ? <CopilotCredits c={data.copilot} budgets={budgets} /> : <CopilotSetup />}
+      {data.copilot || live.data?.org_used != null || live.data?.pool != null ? <CopilotCredits c={data.copilot} live={live.data} budgets={budgets} /> : <CopilotSetup live={live.data} />}
       <div className="gv-pair">
         <PricingCoverage data={data} pricedPct={pricedPct} />
         <TokenSplit t={t} />
@@ -117,73 +118,121 @@ function Spark({ series, days, label }: { series: UsageSummary['cost_per_run_ser
   );
 }
 
+/** The organization's Copilot AI credits as GitHub reports them (GET /v1/copilot/org-credits). */
+interface OrgCredits {
+  org: string | null; org_source: 'setting' | 'sign_in' | null; login: string | null; plan: string | null;
+  seats: number | null; per_seat: number | null; pool: number | null; org_used: number | null; azhi_used: number | null;
+  month: string; fetched_at: string; problems: string[];
+}
+
 /**
- * The monthly Copilot AI credit allowance. The limit is a spend limit in credits (set here, shown with the others
- * below); the server's pool size, when configured, is only a reference. Projection waits until day 3 of the month.
+ * Copilot AI credits this month. The pool and the billed use are live from GitHub, read with the Copilot sign-in
+ * Azhi Flow runs with; Azhi Flow's share is what GitHub billed to that account. The per-workflow split is Azhi
+ * Flow's own measurement from its runs. The optional cap is a credit limit that refuses Azhi Flow's Copilot runs.
  */
-function CopilotCredits({ c, budgets }: { c: NonNullable<UsageSummary['copilot']>; budgets: Budget[] }) {
+function CopilotCredits({ c, live, budgets }: { c: UsageSummary['copilot']; live: OrgCredits | undefined; budgets: Budget[] }) {
   const me = useMe();
   const admin = atLeast(me.data?.role, 'admin');
-  const limitRow = budgets.find((b) => b.unit === 'copilot_credits' && b.workflow === null && b.period === 'month');
-  const limit = limitRow?.limit ?? null;
-  const used = c.credits_month ?? 0;
-  const projected = c.days_elapsed >= 3 && c.credits_month !== null ? (used / c.days_elapsed) * c.days_in_month : null;
-  const pct = limit ? Math.round((used / limit) * 100) : null;
+  const cap = budgets.find((b) => b.unit === 'copilot_credits' && b.workflow === null && b.period === 'month');
+  const pool = live?.pool ?? c?.pool ?? null;
+  const poolLive = live?.pool !== null && live?.pool !== undefined;
+  const used = live?.org_used ?? null;
+  const days = c ?? daysOfMonth();
+  const projected = used !== null && days.days_elapsed >= 3 ? (used / days.days_elapsed) * days.days_in_month : null;
+  const pct = pool && used !== null ? Math.round((used / pool) * 100) : null;
   const tone = pct === null ? '' : pct >= 100 ? 'bad' : pct >= 80 ? 'warn' : '';
-  const top = c.by_workflow[0]?.credits ?? 0;
+  const measured = c?.credits_month ?? null;
+  const top = c?.by_workflow[0]?.credits ?? 0;
   return (
-    <Panel title="GitHub Copilot AI credits" action={limitRow ? <span className="muted small" title={when(limitRow.resets_at)}>resets {ago(limitRow.resets_at)}</span> : undefined}>
-      <p className="muted small gv-lede">Copilot turns are counted in AI credits, not dollars, so this limit is separate from the spend limits. When it is used up, new runs with a Copilot step are refused until the month resets. Test runs and other providers are not affected.</p>
+    <Panel title="GitHub Copilot AI credits" action={<LiveNote live={live} />}>
+      <p className="muted small gv-lede">
+        The pool and the credits used are read live from GitHub with Azhi Flow's Copilot sign-in. The organization's pool is shared by everyone with a seat, so most of it may be used outside Azhi Flow.
+      </p>
+      {live?.problems.length ? <ul className="gv-problems small">{live.problems.map((m) => <li key={m}>{m}</li>)}</ul> : null}
       <div className="gv-credit">
         <div className="gv-credit-main">
-          <p className="gv-credit-figure"><strong>{credits1(used)}</strong> <span className="muted">{limit ? `of ${credits1(limit)} credits this month (${pct}%)` : 'credits this month'}</span></p>
-          {limit ? (
-            <div className={`meter gv-meter gv-credit-meter ${tone}`} role="meter" aria-valuemin={0} aria-valuemax={limit} aria-valuenow={Math.min(used, limit)} aria-label={`${credits1(used)} of ${credits1(limit)} Copilot AI credits used${projected !== null ? `, projected ${credits1(projected)} by the end of the month` : ''}`}>
-              {projected !== null ? <span className="projection" style={{ width: `${Math.min(100, (projected / limit) * 100)}%` }} /> : null}
+          <p className="gv-credit-figure">
+            <strong>{used === null ? '—' : credits1(used)}</strong>{' '}
+            <span className="muted">{pool ? `of ${credits1(pool)} credits used by ${live?.org ?? 'the organization'} this month${pct !== null ? ` (${pct}%)` : ''}` : `credits used by ${live?.org ?? 'the organization'} this month`}</span>
+          </p>
+          {pool && used !== null ? (
+            <div className={`meter gv-meter gv-credit-meter ${tone}`} role="meter" aria-valuemin={0} aria-valuemax={pool} aria-valuenow={Math.min(used, pool)} aria-label={`${credits1(used)} of ${credits1(pool)} pooled Copilot AI credits used${projected !== null ? `, projected ${credits1(projected)} by the end of the month` : ''}`}>
+              {projected !== null ? <span className="projection" style={{ width: `${Math.min(100, (projected / pool) * 100)}%` }} /> : null}
               <span className={tone} style={{ width: `${Math.min(100, pct ?? 0)}%` }} />
               <i className="tick" aria-hidden="true" />
             </div>
-          ) : <p className="muted small">{admin ? 'No credit limit set. Add one to stop Copilot use passing your allowance.' : 'No credit limit set. An admin can add one.'}</p>}
-          {c.pool !== null ? <p className="muted small">Plan allowance configured on the server: {credits1(c.pool)} credits. It is shown for reference and never refuses runs.</p> : null}
+          ) : null}
+          <p className="muted small">
+            {poolLive ? `Pool: ${live!.seats} ${live!.plan ?? ''} seats × ${credits1(live!.per_seat!)} credits, from GitHub.` : c?.pool ? `Pool: ${credits1(c.pool)} credits as configured on the server (GitHub did not give the seats).` : 'The pool is unknown until GitHub gives the seats.'}
+          </p>
           <div className="stats gv-credit-tiles">
-            <div className="stat"><span className="stat-label">Projected by month end</span><span className="stat-value">{projected === null ? '—' : credits1(projected)}</span><span className="stat-hint">{projected === null ? 'needs three days of data' : limit && projected > limit ? 'passes the limit' : 'at the current pace'}</span></div>
-            <div className="stat"><span className="stat-label">Daily average</span><span className="stat-value">{c.credits_month === null ? '—' : credits1(used / c.days_elapsed)}</span><span className="stat-hint">credits per day</span></div>
-            <div className="stat"><span className="stat-label">Credits per run</span><span className="stat-value">{c.credits_month === null || !c.runs_month ? '—' : credits1(used / c.runs_month)}</span><span className="stat-hint">{c.runs_month} Copilot {c.runs_month === 1 ? 'run' : 'runs'}</span></div>
+            <div className="stat">
+              <span className="stat-label">Azhi Flow, billed by GitHub</span>
+              <span className="stat-value">{live?.azhi_used === null || live?.azhi_used === undefined ? '—' : credits1(live.azhi_used)}</span>
+              <span className="stat-hint">{live?.login ? `account ${live.login}${pool && live.azhi_used !== null ? ` · ${Math.round((live.azhi_used / pool) * 1000) / 10}% of the pool` : ''}` : 'account unknown'}</span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">Projected by month end</span>
+              <span className="stat-value">{projected === null ? '—' : credits1(projected)}</span>
+              <span className="stat-hint">{projected === null ? 'needs three days of data' : pool && projected > pool ? 'passes the pool' : 'organization, at the current pace'}</span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">Credits per Azhi Flow run</span>
+              <span className="stat-value">{measured === null || !c?.runs_month ? '—' : credits1(measured / c.runs_month)}</span>
+              <span className="stat-hint">{c?.runs_month ? `measured over ${c.runs_month} Copilot ${c.runs_month === 1 ? 'run' : 'runs'}` : 'no Copilot runs yet'}</span>
+            </div>
           </div>
         </div>
         <div className="gv-credit-side">
-          <h3 className="gv-form-title">Credits by workflow</h3>
-          {c.by_workflow.length === 0 ? <p className="muted small">No Copilot credits used this month.</p> : (
+          <h3 className="gv-form-title">Azhi Flow credits by workflow</h3>
+          <p className="muted small">Measured by Azhi Flow from each run's tokens{measured !== null ? `: ${credits1(measured)} this month` : ''}.</p>
+          {!c || c.by_workflow.length === 0 ? <p className="muted small">No Copilot credits measured this month.</p> : (
             <ul className="gv-bars">
               {c.by_workflow.map((w) => (
                 <li key={w.workflow}><span>{w.workflow}</span><span className="meter gv-meter"><span style={{ width: `${top ? (w.credits / top) * 100 : 0}%` }} /></span><span className="num">{credits1(w.credits)}</span></li>
               ))}
             </ul>
           )}
-          {admin ? <CreditLimitForm /> : null}
+          <p className="small gv-cap">
+            {cap ? <>Azhi Flow cap: <strong>{credits1(cap.spent)}</strong> <span className="muted">of {credits1(cap.limit)} measured credits ({cap.used_pct}%)</span></> : <span className="muted">No Azhi Flow cap: its Copilot runs are never refused on credits.</span>}
+          </p>
+          {admin ? <CreditLimitForm hasCap={Boolean(cap)} /> : null}
+          {admin ? <CopilotOrgForm live={live} /> : null}
         </div>
       </div>
     </Panel>
   );
 }
 
+const daysOfMonth = () => {
+  const d = new Date();
+  return { days_elapsed: d.getUTCDate(), days_in_month: new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate() };
+};
+
+function LiveNote({ live }: { live: OrgCredits | undefined }) {
+  if (!live) return <span className="muted small">asking GitHub…</span>;
+  return <span className="muted small" title={when(live.fetched_at)}>{live.org ? `live from GitHub · ${live.org} · ${ago(live.fetched_at)}` : 'GitHub organization not set'}</span>;
+}
+
 /**
- * Before any Copilot use or credit limit there is nothing to chart, but an admin may want a cap in place before
- * the first Copilot run, so admins get the form on its own. Others see nothing until there is something to show.
+ * Before any Copilot use, and while GitHub gives no figures, admins still get the controls: which organization's pool
+ * to read, and an optional cap. Others see nothing until there is something to show.
  */
-function CopilotSetup() {
+function CopilotSetup({ live }: { live: OrgCredits | undefined }) {
   const me = useMe();
   if (!atLeast(me.data?.role, 'admin')) return null;
   return (
-    <Panel title="GitHub Copilot AI credits">
-      <p className="muted small gv-lede">No Copilot use yet. Set a monthly limit in AI credits now and new runs with a Copilot step are refused once it is used up. It is separate from the spend limits in dollars.</p>
-      <CreditLimitForm />
+    <Panel title="GitHub Copilot AI credits" action={<LiveNote live={live} />}>
+      <p className="muted small gv-lede">No Copilot use yet. Azhi Flow reads the organization's pool and credits used live from GitHub with its Copilot sign-in, and can cap its own Copilot use.</p>
+      {live?.problems.length ? <ul className="gv-problems small">{live.problems.map((m) => <li key={m}>{m}</li>)}</ul> : null}
+      <CreditLimitForm hasCap={false} />
+      <CopilotOrgForm live={live} />
     </Panel>
   );
 }
 
-/** The workspace's monthly Copilot credit limit (admin). Saving refreshes the usage summary so the full section appears. */
-function CreditLimitForm() {
+/** Azhi Flow's optional monthly cap in credits (admin). Saving refreshes the usage summary so the full section appears. */
+function CreditLimitForm({ hasCap }: { hasCap: boolean }) {
   const qc = useQueryClient();
   const [value, setValue] = useState('');
   const save = useMutation({
@@ -200,8 +249,35 @@ function CreditLimitForm() {
   return (
     <form onSubmit={submit} className="gv-form">
       <div className="gv-form-row">
-        <label className="lbl"><span>Monthly credits</span><input type="number" min="1" step="1" placeholder="1500" value={value} onChange={(e) => setValue(e.target.value)} required /></label>
-        <button type="submit" className="primary" disabled={save.isPending || !value}>Save credit limit</button>
+        <label className="lbl"><span>Azhi Flow cap in credits (optional)</span><input type="number" min="1" step="1" placeholder="2000" value={value} onChange={(e) => setValue(e.target.value)} required /></label>
+        <button type="submit" className="primary" disabled={save.isPending || !value}>{hasCap ? 'Change cap' : 'Set cap'}</button>
+      </div>
+      <ErrorNote error={save.error} />
+    </form>
+  );
+}
+
+/** Which organization's pool to read when the Copilot sign-in does not settle it (admin, audited). */
+function CopilotOrgForm({ live }: { live: OrgCredits | undefined }) {
+  const qc = useQueryClient();
+  const [org, setOrg] = useState('');
+  const save = useMutation({
+    mutationFn: () => api<OrgCredits>('/v1/settings/copilot-billing', { method: 'PUT', body: { org: org.trim() || null } }),
+    onSuccess: (r) => {
+      setOrg('');
+      qc.setQueryData(['copilot-org'], r);
+    },
+  });
+  if (live?.org_source === 'sign_in' && !live.problems.length) return null;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    save.mutate();
+  };
+  return (
+    <form onSubmit={submit} className="gv-form">
+      <div className="gv-form-row">
+        <label className="lbl"><span>GitHub organization</span><input value={org} onChange={(e) => setOrg(e.target.value)} placeholder={live?.org ?? 'my-org'} autoComplete="off" spellCheck={false} /></label>
+        <button type="submit" disabled={save.isPending}>{org.trim() ? 'Read this organization' : live?.org_source === 'setting' ? 'Use the sign-in' : 'Read this organization'}</button>
       </div>
       <ErrorNote error={save.error} />
     </form>

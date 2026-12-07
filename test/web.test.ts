@@ -259,8 +259,8 @@ describe.skipIf(!up)('mission control', () => {
   it('lets an admin set the first Copilot credit limit before any Copilot use, then shows the full section', async () => {
     const page = await open('/ui/usage');
     await page.getByText('No Copilot use yet.', { exact: false }).waitFor();
-    await page.getByLabel('Monthly credits').fill('1500');
-    await page.getByRole('button', { name: 'Save credit limit' }).click();
+    await page.getByLabel('Azhi Flow cap in credits (optional)').fill('1500');
+    await page.getByRole('button', { name: 'Set cap' }).click();
     await page.getByText('Credits by workflow').waitFor();
     await page.locator('.gv-limit', { hasText: 'of 1,500 AI credits' }).waitFor();
     const made = (await h.api.get<any[]>('/v1/budgets')).find((b) => b.unit === 'copilot_credits');

@@ -256,6 +256,125 @@ export async function copilotQuota(ctx: AppContext, token: string, enterprise?: 
   return { ok: true, plan, reset_date: typeof reset === 'string' ? reset : undefined, quotas, message: text, shape: shapeOf(j) };
 }
 
+/**
+ * AI credits included per Copilot seat each month, pooled across the organization (GitHub docs, "Billing for
+ * organizations and enterprises", Allowances and monthly reset). No GitHub endpoint returns the pool, so it is
+ * seats from the Copilot billing API times this. A plan not listed here leaves the pool unknown.
+ */
+export const COPILOT_CREDITS_PER_SEAT: Record<string, number> = { business: 1900, enterprise: 3900 };
+
+export interface CopilotOrgCredits {
+  /** The organization whose pool this is, and where its name came from. */
+  org: string | null;
+  org_source: 'setting' | 'sign_in' | null;
+  /** The GitHub account of the Copilot sign-in Azhi Flow runs with. */
+  login: string | null;
+  plan: string | null;
+  seats: number | null;
+  per_seat: number | null;
+  pool: number | null;
+  /** Billed AI credits this month, as GitHub reports them: the whole organization, and Azhi Flow's account. */
+  org_used: number | null;
+  azhi_used: number | null;
+  month: string;
+  fetched_at: string;
+  /** Why a figure is missing; never a token or a response body. */
+  problems: string[];
+}
+
+const orgCache = new Map<string, { at: number; value: CopilotOrgCredits }>();
+const ORG_CACHE_MS = 60_000;
+
+export async function copilotBillingSettings(ctx: AppContext, workspaceId: string): Promise<{ org?: string }> {
+  return ((await ctx.pool.query(`SELECT settings->'copilot_billing' AS c FROM workspaces WHERE id=$1`, [workspaceId])).rows[0]?.c ?? {}) as { org?: string };
+}
+
+/**
+ * The organization's Copilot AI credits this month, live from GitHub with the Copilot sign-in Azhi Flow already
+ * uses: the pool (seats x included credits), what the organization used, and what Azhi Flow's own account used.
+ * GitHub only answers the organization's billing to an admin of it, so each figure is null with a reason when
+ * the sign-in may not read it. Answers are kept for a minute, as the page asks every 30 seconds.
+ */
+export async function copilotOrgCredits(ctx: AppContext, workspaceId: string, fresh = false): Promise<CopilotOrgCredits> {
+  const setting = await copilotBillingSettings(ctx, workspaceId);
+  const key = `${workspaceId}:${setting.org ?? ''}`;
+  const hit = orgCache.get(key);
+  if (!fresh && hit && Date.now() - hit.at < ORG_CACHE_MS) return hit.value;
+  const now = new Date();
+  const year = now.getUTCFullYear(), month = now.getUTCMonth() + 1;
+  const out: CopilotOrgCredits = {
+    org: setting.org ?? null, org_source: setting.org ? 'setting' : null, login: null, plan: null, seats: null, per_seat: null, pool: null,
+    org_used: null, azhi_used: null, month: `${year}-${String(month).padStart(2, '0')}`, fetched_at: now.toISOString(), problems: [],
+  };
+  const s = await resolveSecret(ctx, workspaceId, 'github-copilot-token');
+  if (!s) {
+    out.problems.push('No GitHub Copilot sign-in is saved, so GitHub cannot be asked.');
+    return out;
+  }
+  let si: ReturnType<typeof signIn>;
+  try {
+    si = signIn(s.value);
+  } catch (e) {
+    out.problems.push(`The saved Copilot sign-in cannot be read: ${(e as Error).message}.`);
+    return out;
+  }
+  const base = apiBase(si.enterprise ? hostUrl(si.enterprise) : ctx.settings.copilotGithubUrl);
+  const get = async (path: string, version = '2026-03-10') => {
+    const r = await call(`${base}${path}`, { headers: { accept: 'application/vnd.github+json', authorization: `token ${si.token}`, 'user-agent': 'azhi-flow', 'x-github-api-version': version } }, 1_000_000);
+    if (r.status !== 200) return { status: r.status, message: r.status === 'unreachable' ? `could not reach GitHub (${r.text})` : `${r.status}: ${brief(r)}` };
+    try {
+      return { status: 200, json: JSON.parse(r.text) as Record<string, any> };
+    } catch {
+      return { status: 'not json', message: 'GitHub answered with something that is not JSON' };
+    }
+  };
+
+  const me = await get('/user');
+  if (me.json && typeof me.json.login === 'string') out.login = me.json.login;
+  else out.problems.push(`GitHub did not say which account the Copilot sign-in is (${me.message}).`);
+
+  if (!out.org) {
+    // A seat granted by one organization names it; with several, an admin picks one.
+    const u = await get('/copilot_internal/user', '2025-04-01');
+    const orgs = [u.json?.organization_login_list, u.json?.organization_list?.map?.((o: any) => o?.login)].find((l) => Array.isArray(l) && l.length) as unknown[] | undefined;
+    const names = (orgs ?? []).filter((x): x is string => typeof x === 'string');
+    if (names.length === 1) [out.org, out.org_source] = [names[0]!, 'sign_in'];
+    else out.problems.push(names.length ? `The Copilot sign-in has seats from ${names.length} organizations (${names.join(', ')}); set which one to read.` : 'Set the GitHub organization whose Copilot pool to read.');
+  }
+  if (!out.org) return remember(key, out);
+  const org = encodeURIComponent(out.org);
+  const refused = (what: string, r: { status: number | string; message?: string }) =>
+    out.problems.push(r.status === 403 || r.status === 404
+      ? `GitHub refused ${what} for ${out.org} (${r.status}). The Copilot sign-in${out.login ? ` (${out.login})` : ''} must belong to an admin of the organization.`
+      : `GitHub did not give ${what} for ${out.org} (${r.message}).`);
+
+  const billing = await get(`/orgs/${org}/copilot/billing`);
+  if (billing.json) {
+    out.plan = typeof billing.json.plan_type === 'string' ? billing.json.plan_type : null;
+    out.seats = n(billing.json.seat_breakdown?.total);
+    out.per_seat = out.plan ? COPILOT_CREDITS_PER_SEAT[out.plan.toLowerCase()] ?? null : null;
+    out.pool = out.seats !== null && out.per_seat !== null ? out.seats * out.per_seat : null;
+    if (out.plan && out.per_seat === null) out.problems.push(`GitHub reports the ${out.plan} plan, whose included credits are not known here, so the pool is unknown.`);
+  } else refused('the Copilot seats', billing);
+
+  const credits = (j: Record<string, any> | undefined) =>
+    Array.isArray(j?.usageItems) ? Math.round(j.usageItems.reduce((t: number, i: any) => t + (n(i?.grossQuantity) ?? 0), 0) * 1000) / 1000 : null;
+  const period = `year=${year}&month=${month}`;
+  const [all, mine] = await Promise.all([
+    get(`/organizations/${org}/settings/billing/ai_credit/usage?${period}`),
+    out.login ? get(`/organizations/${org}/settings/billing/ai_credit/usage?${period}&user=${encodeURIComponent(out.login)}`) : Promise.resolve(undefined),
+  ]);
+  if (all.json) out.org_used = credits(all.json);
+  else refused('the AI credit usage', all);
+  if (mine?.json) out.azhi_used = credits(mine.json);
+  return remember(key, out);
+}
+
+function remember(key: string, value: CopilotOrgCredits) {
+  orgCache.set(key, { at: Date.now(), value });
+  return value;
+}
+
 export function registerCopilotRoutes(app: FastifyInstance, ctx: AppContext) {
   const pending = new Map<string, Pending>();
   const sweep = () => {
@@ -270,6 +389,24 @@ export function registerCopilotRoutes(app: FastifyInstance, ctx: AppContext) {
     if (!s) return { ok: false, message: `No sign-in is saved yet (secret ${b.secret}). Sign in with GitHub Copilot first.` };
     const si = signIn(s.value);
     return { ...(await checkCopilotToken(ctx, si.token, si.enterprise)), ...(si.enterprise ? { enterprise: si.enterprise } : {}) };
+  });
+
+  // The organization's Copilot AI credits this month, live from GitHub (pool, organization use, Azhi Flow's use).
+  app.get('/v1/copilot/org-credits', async (req) => {
+    const p = user(req);
+    const q = z.object({ fresh: z.enum(['0', '1', 'false', 'true']).optional() }).parse(req.query ?? {});
+    return copilotOrgCredits(ctx, p.workspaceId, q.fresh === '1' || q.fresh === 'true');
+  });
+
+  // Which organization's pool to read, when the sign-in does not settle it (admin, audited).
+  app.put('/v1/settings/copilot-billing', async (req) => {
+    const p = user(req);
+    requireRole(p, 'admin');
+    const b = z.object({ org: z.string().trim().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/, 'a GitHub organization name').nullable() }).parse(req.body);
+    const value = b.org ? { org: b.org } : {};
+    await ctx.pool.query(`UPDATE workspaces SET settings = jsonb_set(settings, '{copilot_billing}', $2::jsonb) WHERE id=$1`, [p.workspaceId, JSON.stringify(value)]);
+    await audit(ctx, p.workspaceId, p.userId, 'settings.copilot_billing_changed', value);
+    return copilotOrgCredits(ctx, p.workspaceId, true);
   });
 
   // The signed-in user's own allowance (what VS Code shows).
