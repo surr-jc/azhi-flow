@@ -6,16 +6,31 @@ import { ago, Badge, ErrorNote, Loading, money, num, PageHead, Panel, Table, use
 
 /** credits: GitHub Copilot AI Credits (null without Copilot turns). */
 interface Row { turns: number; unpriced: number; cost: number; input_tokens: number | null; output_tokens: number | null; credits: number | null }
-interface UsageSummary { days: number; by_day: Array<Row & { day: string }>; by_workflow: Array<Row & { workflow: string; runs: number }> }
+interface WorkflowRow extends Row { workflow: string; runs: number; cost_per_run: number | null; turns_per_run: number | null; priced_pct: number | null; prev_cost_per_run: number | null }
+interface Totals extends Row { complete: boolean; runs: number; cost_per_run: number | null; cost_per_mtok: number | null; previous: { cost_per_run: number | null; cost_per_mtok: number | null } }
+interface UsageSummary {
+  days: number;
+  by_day: Array<Row & { day: string }>;
+  by_workflow: WorkflowRow[];
+  totals: Totals;
+  cost_per_run_series: Array<{ workflow: string; day: string; cost: number; runs: number }>;
+  unpriced_models: Array<{ provider: string; model: string; turns: number; workflows: string[] }>;
+  copilot: { credits_month: number | null; runs_month: number; by_workflow: Array<{ workflow: string; credits: number }>; days_elapsed: number; days_in_month: number; pool: number | null } | null;
+}
+
+const credits1 = (n: number) => num(Math.round(n * 10) / 10);
+const change = (now: number | null, before: number | null) => (now === null || before === null || before === 0 ? null : Math.round(((now - before) / before) * 100));
+const signed = (pct: number) => `${pct > 0 ? '+' : pct < 0 ? '−' : ''}${Math.abs(pct)}%`;
 
 export function Usage() {
-  const [days, setDays] = useState(14);
+  const [days, setDays] = useState(30);
   const q = useQuery({ queryKey: ['usage', days], queryFn: () => api<UsageSummary>(`/v1/usage/summary?days=${days}`), refetchInterval: 30_000 });
+  const budgets = useQuery({ queryKey: ['budgets'], queryFn: () => api<Budget[]>('/v1/budgets'), refetchInterval: 30_000 });
   return (
     <>
       <PageHead
         title="Usage and cost"
-        sub="Measured model spend. Turns without declared pricing count as unknown, never as zero, so a total with unpriced turns is a lower bound."
+        sub="Not just how much, but how much per run, and how much of the total we can trust. Turns without declared pricing count as unknown, never as zero, so a total with unpriced turns is a lower bound."
         actions={
           <select aria-label="Period" value={days} onChange={(e) => setDays(Number(e.target.value))}>
             {[7, 14, 30, 90].map((d) => <option key={d} value={d}>Last {d} days</option>)}
@@ -23,78 +38,217 @@ export function Usage() {
         }
       />
       <ErrorNote error={q.error} />
-      {!q.data ? <Loading /> : <UsageBody data={q.data} />}
+      {!q.data ? <Loading /> : <UsageBody data={q.data} budgets={budgets.data ?? []} />}
       <SpendLimits />
     </>
   );
 }
 
-function UsageBody({ data }: { data: UsageSummary }) {
-  const total = data.by_day.reduce((a, r) => ({ cost: a.cost + r.cost, turns: a.turns + r.turns, unpriced: a.unpriced + r.unpriced, credits: r.credits === null ? a.credits : (a.credits ?? 0) + r.credits }), { cost: 0, turns: 0, unpriced: 0, credits: null as number | null });
+function UsageBody({ data, budgets }: { data: UsageSummary; budgets: Budget[] }) {
+  const t = data.totals;
   const copilot = data.by_workflow.some((w) => w.credits !== null);
+  const perRun = change(t.cost_per_run, t.previous.cost_per_run);
+  const perToken = change(t.cost_per_mtok, t.previous.cost_per_mtok);
+  const pricedPct = t.turns ? Math.round(((t.turns - t.unpriced) / t.turns) * 1000) / 10 : null;
+  const unpricedPct = t.turns ? Math.round((t.unpriced / t.turns) * 1000) / 10 : null;
   return (
     <>
       <div className="stats gv-stats">
-        <div className="stat"><span className="stat-label">Spend</span><span className="stat-value">{money(total.cost, 'USD', total.unpriced === 0)}</span><span className="stat-hint">last {data.days} days</span></div>
-        {total.credits !== null ? <div className="stat"><span className="stat-label">Copilot AI credits</span><span className="stat-value">{num(Math.round(total.credits * 10) / 10)}</span><span className="stat-hint">last {data.days} days</span></div> : null}
-        <div className="stat"><span className="stat-label">Model turns</span><span className="stat-value">{num(total.turns)}</span><span className="stat-hint">{total.unpriced ? `${total.unpriced} unpriced` : 'all priced'}</span></div>
+        <div className="stat"><span className="stat-label">Spend</span><span className="stat-value">{money(t.cost, 'USD', t.complete)}</span><span className="stat-hint">{t.unpriced ? `lower bound · ${unpricedPct}% of turns unpriced` : `last ${data.days} days`}</span></div>
+        <div className="stat"><span className="stat-label">Cost per run</span><span className="stat-value">{t.cost_per_run === null ? '—' : money(t.cost_per_run, 'USD', t.complete)}</span><span className="stat-hint">{perRun === null ? 'no earlier period to compare' : `${signed(perRun)} vs the period before`}</span></div>
+        <div className="stat"><span className="stat-label">Cost per 1M tokens</span><span className="stat-value">{t.cost_per_mtok === null ? '—' : money(t.cost_per_mtok)}</span><span className="stat-hint">{t.cost_per_mtok === null ? 'no priced tokens' : perToken === null ? 'priced turns only' : `${signed(perToken)} vs the period before`}</span></div>
+        <div className="stat"><span className="stat-label">Runs with agent steps</span><span className="stat-value">{num(t.runs)}</span><span className="stat-hint">{num(t.turns)} model turns</span></div>
       </div>
-      <Panel title="Spend per day">
-        <DayBars days={data.days} rows={data.by_day} />
-      </Panel>
-      <Panel title="By workflow">
-        <Table head={['Workflow', 'Runs', 'Turns', 'Tokens in', 'Tokens out', ...(copilot ? ['Copilot credits'] : []), 'Spend']} empty="No model usage in this period.">
-          {data.by_workflow.map((w) => (
-            <tr key={w.workflow}>
-              <td>{w.workflow}</td><td>{w.runs}</td><td>{w.turns}{w.unpriced ? <span className="muted small"> ({w.unpriced} unpriced)</span> : null}</td>
-              <td>{num(w.input_tokens)}</td><td>{num(w.output_tokens)}</td>{copilot ? <td>{w.credits === null ? '—' : num(Math.round(w.credits * 10) / 10)}</td> : null}<td>{money(w.cost, 'USD', w.unpriced === 0)}</td>
-            </tr>
-          ))}
-        </Table>
-      </Panel>
+      <WorkflowEconomics data={data} copilot={copilot} />
+      {data.copilot ? <CopilotCredits c={data.copilot} budgets={budgets} /> : null}
+      <div className="gv-pair">
+        <PricingCoverage data={data} pricedPct={pricedPct} />
+        <TokenSplit t={t} />
+      </div>
+      <LimitsSummary budgets={budgets} />
     </>
   );
 }
 
-/** One series, so no legend; each bar's tooltip carries its value and the table below has the rest. */
-function DayBars({ days, rows }: { days: number; rows: UsageSummary['by_day'] }) {
-  const byDay = new Map(rows.map((r) => [new Date(r.day).toISOString().slice(0, 10), r]));
-  const list = Array.from({ length: days }, (_, i) => {
-    const d = new Date(Date.now() - (days - 1 - i) * 86400_000);
-    const key = d.toISOString().slice(0, 10);
-    return { key, label: d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), row: byDay.get(key) };
-  });
-  const max = Math.max(...list.map((x) => x.row?.cost ?? 0), 0);
-  if (!max && !rows.length) return <p className="muted">No model usage in this period.</p>;
-  const W = 640, H = 160, pad = 24, gap = 2;
-  const bw = (W - pad) / list.length - gap;
+/** Workflows sorted by how much their cost per run changed; unknown changes go last. */
+function WorkflowEconomics({ data, copilot }: { data: UsageSummary; copilot: boolean }) {
+  const rows = data.by_workflow
+    .map((w) => ({ w, pct: change(w.cost_per_run, w.prev_cost_per_run) }))
+    .sort((a, b) => (a.pct === null ? 1 : b.pct === null ? -1 : b.pct - a.pct));
   return (
-    <div className="chart">
-      <svg viewBox={`0 0 ${W} ${H + 20}`} role="img" aria-label={`Model spend per day, last ${days} days, highest ${money(max)}`}>
-        <line x1={pad} x2={W} y1={H} y2={H} className="axis" />
-        <text x={0} y={12} className="axis-label">{money(max)}</text>
-        {list.map((x, i) => {
-          const h = max ? Math.max(x.row?.cost ? 2 : 0, ((x.row?.cost ?? 0) / max) * (H - 16)) : 0;
-          const bx = pad + i * (bw + gap);
-          return (
-            <g key={x.key} className="bar">
-              <rect x={bx} y={0} width={bw + gap} height={H} className="hit"><title>{`${x.label}: ${x.row ? `${money(x.row.cost, 'USD', x.row.unpriced === 0)}, ${x.row.turns} turns` : 'no usage'}`}</title></rect>
-              {h ? <path d={roundedTop(bx, H - h, bw, h, Math.min(4, bw / 2, h))} className="fill" /> : null}
-              {i % Math.ceil(list.length / 7) === 0 ? <text x={bx + bw / 2} y={H + 14} textAnchor="middle" className="axis-label">{x.label}</text> : null}
-            </g>
-          );
-        })}
-      </svg>
-    </div>
+    <Panel title="Workflows by cost per run">
+      <Table head={['Workflow', `Cost per run, ${data.days} days`, 'Per run', 'Change', 'Turns per run', 'Priced', ...(copilot ? ['Copilot credits'] : []), 'Spend']} empty="No model usage in this period.">
+        {rows.map(({ w, pct }) => (
+          <tr key={w.workflow}>
+            <td>{w.workflow}<span className="muted small"> · {w.runs} {w.runs === 1 ? 'run' : 'runs'}</span></td>
+            <td><Spark series={data.cost_per_run_series.filter((r) => r.workflow === w.workflow)} days={data.days} label={w.workflow} /></td>
+            <td>{w.cost_per_run === null ? '—' : money(w.cost_per_run, 'USD', w.unpriced === 0)}</td>
+            <td>{pct === null ? <span className="muted">—</span> : <Badge tone={`s ${pct > 0 ? 'bad' : pct < 0 ? 'ok' : 'idle'}`}>{signed(pct)}</Badge>}</td>
+            <td>{w.turns_per_run === null ? '—' : (Math.round(w.turns_per_run * 10) / 10).toString()}</td>
+            <td>
+              {w.priced_pct === null ? '—' : (
+                <span className="gv-priced" title={`${w.priced_pct}% of turns priced${w.unpriced ? `, ${w.unpriced} unpriced` : ''}`}>
+                  <span className={`meter gv-meter ${w.priced_pct < 100 ? 'partial' : ''}`} role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={w.priced_pct} aria-label={`${w.priced_pct}% of turns priced`}><span className={w.priced_pct < 100 ? 'warn' : ''} style={{ width: `${w.priced_pct}%` }} /></span>
+                  <span className="muted small">{w.priced_pct}%</span>
+                </span>
+              )}
+            </td>
+            {copilot ? <td>{w.credits === null ? '—' : credits1(w.credits)}</td> : null}
+            <td>{money(w.cost, 'USD', w.unpriced === 0)}</td>
+          </tr>
+        ))}
+      </Table>
+    </Panel>
   );
 }
 
-const roundedTop = (x: number, y: number, w: number, h: number, r: number) =>
-  `M${x},${y + h} V${y + r} Q${x},${y} ${x + r},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${y + h} Z`;
+/** One workflow's cost per run, a bar per day with runs; days without runs stay empty rather than zero. */
+function Spark({ series, days, label }: { series: UsageSummary['cost_per_run_series']; days: number; label: string }) {
+  const n = Math.min(days, 30);
+  const byDay = new Map(series.map((r) => [r.day, r.runs ? r.cost / r.runs : null]));
+  const list = Array.from({ length: n }, (_, i) => byDay.get(new Date(Date.now() - (n - 1 - i) * 86400_000).toISOString().slice(0, 10)) ?? null);
+  const max = Math.max(...list.map((v) => v ?? 0), 0);
+  const last = [...list].reverse().find((v) => v !== null) ?? null;
+  const W = 160, H = 28, gap = 2, bw = (W - gap * (n - 1)) / n;
+  return (
+    <svg className="gv-spark" viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" aria-label={last === null ? `${label}: no runs in the last ${n} days` : `${label} cost per run over the last ${n} days, latest ${money(last)}`}>
+      {list.map((v, i) => (v === null || !max ? null : <rect key={i} x={i * (bw + gap)} y={H - Math.max(2, (v / max) * H)} width={bw} height={Math.max(2, (v / max) * H)} rx={1} className={i >= n - 7 ? 'recent' : ''} />))}
+    </svg>
+  );
+}
 
-interface Budget { id: string; workflow: string | null; period: 'day' | 'month'; limit: number; currency: string; spent: number; unpriced_turns: number; used_pct: number; exceeded: boolean; resets_at: string }
+/**
+ * The monthly Copilot AI credit allowance. The limit is a spend limit in credits (set here, shown with the others
+ * below); the server's pool size, when configured, is only a reference. Projection waits until day 3 of the month.
+ */
+function CopilotCredits({ c, budgets }: { c: NonNullable<UsageSummary['copilot']>; budgets: Budget[] }) {
+  const me = useMe();
+  const qc = useQueryClient();
+  const admin = atLeast(me.data?.role, 'admin');
+  const limitRow = budgets.find((b) => b.unit === 'copilot_credits' && b.workflow === null && b.period === 'month');
+  const limit = limitRow?.limit ?? null;
+  const used = c.credits_month ?? 0;
+  const projected = c.days_elapsed >= 3 && c.credits_month !== null ? (used / c.days_elapsed) * c.days_in_month : null;
+  const pct = limit ? Math.round((used / limit) * 100) : null;
+  const tone = pct === null ? '' : pct >= 100 ? 'bad' : pct >= 80 ? 'warn' : '';
+  const [value, setValue] = useState('');
+  const save = useMutation({
+    mutationFn: () => api('/v1/budgets', { method: 'PUT', body: { workflow: null, period: 'month', unit: 'copilot_credits', limit: Number(value) } }),
+    onSuccess: () => {
+      setValue('');
+      for (const key of ['budgets', 'alerts', 'plan']) void qc.invalidateQueries({ queryKey: [key] });
+    },
+  });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    save.mutate();
+  };
+  const top = c.by_workflow[0]?.credits ?? 0;
+  return (
+    <Panel title="GitHub Copilot AI credits" action={limitRow ? <span className="muted small" title={when(limitRow.resets_at)}>resets {ago(limitRow.resets_at)}</span> : undefined}>
+      <p className="muted small gv-lede">Copilot turns are counted in AI credits, not dollars, so this limit is separate from the spend limits. When it is used up, new runs with a Copilot step are refused until the month resets. Test runs and other providers are not affected.</p>
+      <div className="gv-credit">
+        <div className="gv-credit-main">
+          <p className="gv-credit-figure"><strong>{credits1(used)}</strong> <span className="muted">{limit ? `of ${credits1(limit)} credits this month (${pct}%)` : 'credits this month'}</span></p>
+          {limit ? (
+            <div className={`meter gv-meter gv-credit-meter ${tone}`} role="meter" aria-valuemin={0} aria-valuemax={limit} aria-valuenow={Math.min(used, limit)} aria-label={`${credits1(used)} of ${credits1(limit)} Copilot AI credits used${projected !== null ? `, projected ${credits1(projected)} by the end of the month` : ''}`}>
+              {projected !== null ? <span className="projection" style={{ width: `${Math.min(100, (projected / limit) * 100)}%` }} /> : null}
+              <span className={tone} style={{ width: `${Math.min(100, pct ?? 0)}%` }} />
+              <i className="tick" aria-hidden="true" />
+            </div>
+          ) : <p className="muted small">{admin ? 'No credit limit set. Add one to stop Copilot use passing your allowance.' : 'No credit limit set. An admin can add one.'}</p>}
+          {c.pool !== null ? <p className="muted small">Plan allowance configured on the server: {credits1(c.pool)} credits. It is shown for reference and never refuses runs.</p> : null}
+          <div className="stats gv-credit-tiles">
+            <div className="stat"><span className="stat-label">Projected by month end</span><span className="stat-value">{projected === null ? '—' : credits1(projected)}</span><span className="stat-hint">{projected === null ? 'needs three days of data' : limit && projected > limit ? 'passes the limit' : 'at the current pace'}</span></div>
+            <div className="stat"><span className="stat-label">Daily average</span><span className="stat-value">{c.credits_month === null ? '—' : credits1(used / c.days_elapsed)}</span><span className="stat-hint">credits per day</span></div>
+            <div className="stat"><span className="stat-label">Credits per run</span><span className="stat-value">{c.credits_month === null || !c.runs_month ? '—' : credits1(used / c.runs_month)}</span><span className="stat-hint">{c.runs_month} Copilot {c.runs_month === 1 ? 'run' : 'runs'}</span></div>
+          </div>
+        </div>
+        <div className="gv-credit-side">
+          <h3 className="gv-form-title">Credits by workflow</h3>
+          {c.by_workflow.length === 0 ? <p className="muted small">No Copilot credits used this month.</p> : (
+            <ul className="gv-bars">
+              {c.by_workflow.map((w) => (
+                <li key={w.workflow}><span>{w.workflow}</span><span className="meter gv-meter"><span style={{ width: `${top ? (w.credits / top) * 100 : 0}%` }} /></span><span className="num">{credits1(w.credits)}</span></li>
+              ))}
+            </ul>
+          )}
+          {admin ? (
+            <form onSubmit={submit} className="gv-form">
+              <div className="gv-form-row">
+                <label className="lbl"><span>Monthly credits</span><input type="number" min="1" step="1" placeholder="1500" value={value} onChange={(e) => setValue(e.target.value)} required /></label>
+                <button type="submit" className="primary" disabled={save.isPending || !value}>Save credit limit</button>
+              </div>
+              <ErrorNote error={save.error} />
+            </form>
+          ) : null}
+        </div>
+      </div>
+    </Panel>
+  );
+}
 
-/** Limits hold back new runs of workflows with agent nodes once used up; test runs still work. */
+/** Why totals are lower bounds: which models have no declared price, and who uses them. */
+function PricingCoverage({ data, pricedPct }: { data: UsageSummary; pricedPct: number | null }) {
+  return (
+    <Panel title="Pricing coverage" action={pricedPct === null ? undefined : <span className={`small ${pricedPct < 100 ? 'warn-text' : 'muted'}`}>{pricedPct}% of turns priced</span>}>
+      {data.unpriced_models.length === 0 ? (
+        <p className="muted">{data.totals.turns ? 'Every model turn in this period has a price, so spend is complete.' : 'No model usage in this period.'}</p>
+      ) : (
+        <>
+          <p className="muted small gv-lede">Turns on these models have no declared price, so spend is a lower bound. Declare a <code>pricing</code> block in the agent profile and republish (see <code>docs/model-defaults.md</code>).</p>
+          <ul className="gv-unpriced">
+            {data.unpriced_models.map((m) => (
+              <li key={`${m.provider}/${m.model}`}>
+                <strong>{m.provider} / {m.model}</strong>
+                <span className="muted small">{m.turns} {m.turns === 1 ? 'turn' : 'turns'} · {m.workflows.join(', ')}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Panel>
+  );
+}
+
+/** Token volume only: cost is recorded per turn, not per direction, so no cost split is shown or guessed. */
+function TokenSplit({ t }: { t: Totals }) {
+  const total = t.input_tokens === null || t.output_tokens === null ? null : t.input_tokens + t.output_tokens;
+  const out = total ? Math.round((t.output_tokens! / total) * 100) : null;
+  return (
+    <Panel title="Where tokens go">
+      {total === null || out === null ? <p className="muted">{t.turns ? 'Token counts are unavailable for this period.' : 'No model usage in this period.'}</p> : (
+        <>
+          <div className="gv-split" role="img" aria-label={`${100 - out}% input tokens, ${out}% output tokens`}>
+            <span className="in" style={{ width: `${100 - out}%` }} /><span className="out" style={{ width: `${out}%` }} />
+          </div>
+          <p className="small"><span className="gv-key in" />Input {num(t.input_tokens)} <span className="gv-key out" />Output {num(t.output_tokens)}</p>
+          <p className="muted small">Output tokens are {out}% of volume. Models usually charge more per output token, so long replies cost more than their share suggests.</p>
+        </>
+      )}
+    </Panel>
+  );
+}
+
+/** One line over the full list below, so the limits stay one click away without repeating them. */
+function LimitsSummary({ budgets }: { budgets: Budget[] }) {
+  const used = budgets.filter((b) => b.exceeded).length;
+  const near = budgets.filter((b) => !b.exceeded && b.used_pct >= 80).length;
+  const ok = budgets.length - used - near;
+  return (
+    <p className="gv-limits-line small">
+      {budgets.length === 0 ? <span className="muted">No spend limits set.</span> : (
+        <span>Spend limits: {used ? <Badge tone="s bad">{used} used up</Badge> : null} {near ? <Badge tone="s warn">{near} nearly used</Badge> : null} {ok ? <span className="muted">{ok} on track</span> : null}</span>
+      )}{' '}
+      <a href="#spend-limits">Manage limits</a>
+    </p>
+  );
+}
+
+interface Budget { id: string; workflow: string | null; period: 'day' | 'month'; unit: 'usd' | 'copilot_credits'; limit: number; currency: string; spent: number; unpriced_turns: number; used_pct: number; exceeded: boolean; resets_at: string }
+
+/** Limits hold back new runs of workflows with agent nodes once used up (Copilot credit limits: runs with a Copilot step); test runs still work. */
+const amount = (b: Budget, n: number) => (b.unit === 'copilot_credits' ? `${credits1(n)} AI credits` : money(n, b.currency));
 function SpendLimits() {
   const me = useMe();
   const qc = useQueryClient();
@@ -108,6 +262,7 @@ function SpendLimits() {
     void qc.invalidateQueries({ queryKey: ['budgets'] });
     void qc.invalidateQueries({ queryKey: ['alerts'] });
     void qc.invalidateQueries({ queryKey: ['plan'] });
+    void qc.invalidateQueries({ queryKey: ['usage'] });
   };
   const save = useMutation({ mutationFn: () => api('/v1/budgets', { method: 'PUT', body: { workflow: workflow || null, period, limit: Number(limit) } }), onSuccess: () => { setLimit(''); done(); } });
   const remove = useMutation({ mutationFn: (id: string) => api(`/v1/budgets/${encodeURIComponent(id)}`, { method: 'DELETE' }), onSuccess: done });
@@ -117,9 +272,9 @@ function SpendLimits() {
     save.mutate();
   };
   return (
-    <Panel title="Spend limits">
+    <div id="spend-limits"><Panel title="Spend limits">
       {dialog}
-      <p className="muted small gv-lede">When a limit is used up, new runs of workflows with agent steps are refused (scheduled ones too) until the period resets at midnight UTC or the start of the month. Test runs still work. Unpriced turns are not counted, so spend is a lower bound.</p>
+      <p className="muted small gv-lede">When a limit is used up, new runs of workflows with agent steps are refused (scheduled ones too; a Copilot credit limit refuses only runs with a Copilot step) until the period resets at midnight UTC or the start of the month. Test runs still work. Unpriced turns are not counted, so spend is a lower bound.</p>
       <ErrorNote error={q.error ?? remove.error} />
       {!q.data ? <Loading /> : q.data.length === 0 ? (
         <div className="empty"><p className="empty-title">No spend limits set.</p><p className="muted">{admin ? 'Add one below to stop runaway agent spend.' : 'An admin can add one to stop runaway agent spend.'}</p></div>
@@ -133,7 +288,7 @@ function SpendLimits() {
                 <div className="gv-limit-top">
                   <div>
                     <strong>{b.workflow ?? 'Whole workspace'}</strong>
-                    <span className="muted small"> · {b.period === 'day' ? 'Daily' : 'Monthly'}</span>
+                    <span className="muted small"> · {b.period === 'day' ? 'Daily' : 'Monthly'}{b.unit === 'copilot_credits' ? ' · Copilot credits' : ''}</span>
                   </div>
                   {b.exceeded ? <Badge tone="s bad">used up</Badge> : b.used_pct >= 80 ? <Badge tone="s warn">nearly used</Badge> : null}
                 </div>
@@ -141,9 +296,9 @@ function SpendLimits() {
                   <span className={tone} style={{ width: `${pct}%` }} />
                 </div>
                 <div className="gv-limit-foot">
-                  <span><strong>{money(b.spent, b.currency)}</strong> <span className="muted">of {money(b.limit, b.currency)} ({b.used_pct}%)</span></span>
+                  <span><strong>{amount(b, b.spent)}</strong> <span className="muted">of {amount(b, b.limit)} ({b.used_pct}%)</span></span>
                   <span className="muted small" title={when(b.resets_at)}>resets {ago(b.resets_at)}</span>
-                  {admin ? <button className="small" disabled={remove.isPending} onClick={async () => (await ask({ title: `Remove the ${b.period === 'day' ? 'daily' : 'monthly'} spend limit for ${b.workflow ?? 'the whole workspace'}?`, text: 'Runs are no longer refused when spend passes it.', confirm: 'Remove limit' })) && remove.mutate(b.id)}>Remove</button> : null}
+                  {admin ? <button className="small" disabled={remove.isPending} onClick={async () => (await ask({ title: `Remove the ${b.period === 'day' ? 'daily' : 'monthly'} ${b.unit === 'copilot_credits' ? 'Copilot credit' : 'spend'} limit for ${b.workflow ?? 'the whole workspace'}?`, text: 'Runs are no longer refused when spend passes it.', confirm: 'Remove limit' })) && remove.mutate(b.id)}>Remove</button> : null}
                 </div>
               </li>
             );
@@ -172,6 +327,6 @@ function SpendLimits() {
         </form>
       ) : null}
       <ErrorNote error={save.error} />
-    </Panel>
+    </Panel></div>
   );
 }

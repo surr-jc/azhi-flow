@@ -256,6 +256,18 @@ describe.skipIf(!up)('mission control', () => {
     await page.close();
   });
 
+  it('shows the Copilot AI credits section once a credit limit exists and changes it from the browser', async () => {
+    const made = await h.api.put<any>('/v1/budgets', { workflow: null, period: 'month', unit: 'copilot_credits', limit: 1000 });
+    const page = await open('/ui/usage');
+    await page.getByRole('heading', { name: 'GitHub Copilot AI credits' }).waitFor();
+    await page.getByLabel('Monthly credits').fill('1500');
+    await page.getByRole('button', { name: 'Save credit limit' }).click();
+    await page.locator('.gv-limit', { hasText: 'of 1,500 AI credits' }).waitFor();
+    expect(await h.api.get<any[]>('/v1/budgets')).toEqual(expect.arrayContaining([expect.objectContaining({ unit: 'copilot_credits', limit: 1500 })]));
+    await h.api.del(`/v1/budgets/${made.id}`);
+    await page.close();
+  });
+
   it('sets a spend limit and the Slack alerts channel from the browser', async () => {
     const page = await open('/ui/usage');
     await page.getByRole('heading', { name: 'Spend limits' }).waitFor();
