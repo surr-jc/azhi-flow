@@ -99,7 +99,7 @@ tags: [digest, slack]        # required in what you write; the first known tag p
 trigger:
   schedule: {cron: "0 8 * * 1", timezone: "Asia/Kolkata"}   # optional
   manual: true
-inputs:                      # JSON Schema for run inputs (a form in the UI)
+inputs:                      # run form; contentMediaType: text/plain adds Attach file
   type: object
   properties: {team: {type: string, title: Team}}
   required: [team]

@@ -49,8 +49,9 @@ describe('attaching a file to an input', () => {
     await expect(readTextFile(file(''))).rejects.toThrow('is empty');
   });
 
-  it('is offered on text and JSON fields only, and only when asked for', () => {
-    const mixed: JsonSchema = { type: 'object', properties: { spec: { type: 'string' }, data: { type: 'object' }, count: { type: 'number' }, mode: { enum: ['a'] } } };
+  it('is offered only on text and JSON fields that ask for it', () => {
+    const asks = { contentMediaType: 'text/plain' };
+    const mixed: JsonSchema = { type: 'object', properties: { spec: { type: 'string', ...asks }, data: { type: 'object', ...asks }, title: { type: 'string' }, count: { type: 'number', ...asks }, mode: { enum: ['a'], ...asks } } };
     const html = (files: boolean) => renderToStaticMarkup(createElement(SchemaFields, { schema: mixed, values: {}, onChange: () => {}, files }));
     expect(html(true).match(/type="file"/g)).toHaveLength(2);
     expect(html(false)).not.toContain('type="file"');

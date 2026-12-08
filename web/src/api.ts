@@ -221,6 +221,8 @@ export interface JsonSchema {
   items?: JsonSchema;
   default?: unknown;
   format?: string;
+  /** On a run input: the value may come from an attached file. */
+  contentMediaType?: string;
 }
 
 export interface RunPlan {

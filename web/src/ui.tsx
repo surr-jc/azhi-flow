@@ -228,7 +228,7 @@ function FileInput({ id, label, onText, children }: { id: string; label: string;
   );
 }
 
-/** `files` lets text and JSON fields be filled from an attached file. */
+/** `files` lets a text or JSON field that declares `contentMediaType` be filled from an attached file. */
 export function SchemaFields({ schema, values, onChange, idPrefix = 'f', files = false }: { schema: JsonSchema | null | undefined; values: Record<string, string | boolean>; onChange: (v: Record<string, string | boolean>) => void; idPrefix?: string; files?: boolean }) {
   const props = Object.entries(schema?.properties ?? {});
   // A file is read asynchronously, so a change merges into the values as they are by then.
@@ -272,7 +272,7 @@ export function SchemaFields({ schema, values, onChange, idPrefix = 'f', files =
             />
           );
         }
-        if (files && !p.enum && (t === 'string' || t === 'object' || (t === 'array' && typeOf(p.items ?? {}) !== 'string'))) {
+        if (files && p.contentMediaType && !p.enum && (t === 'string' || t === 'object' || (t === 'array' && typeOf(p.items ?? {}) !== 'string'))) {
           input = <FileInput id={id} label={p.title ?? name} onText={(text) => set(name, text)}>{input}</FileInput>;
         }
         return (
