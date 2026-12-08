@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { LogoTraceLoader } from './components/LogoTraceLoader.js';
 import { Popup } from './components/Popup.js';
+import { Icon } from './icons.js';
 import type { JsonSchema } from './api.js';
 import { Link } from './router.js';
 
@@ -172,10 +173,69 @@ export function formValues(schema: JsonSchema | null | undefined, raw: Record<st
   return out;
 }
 
-export function SchemaFields({ schema, values, onChange, idPrefix = 'f' }: { schema: JsonSchema | null | undefined; values: Record<string, string | boolean>; onChange: (v: Record<string, string | boolean>) => void; idPrefix?: string }) {
+/** Inputs are saved with the run and read whole by its steps, so an attached file is kept small. */
+export const MAX_INPUT_FILE_BYTES = 200 * 1024;
+
+/** The file as an input value. Throws rather than cut or guess: a step must never get part of a file. */
+export async function readTextFile(file: File): Promise<string> {
+  if (file.size > MAX_INPUT_FILE_BYTES) throw new Error(`${file.name} is ${Math.ceil(file.size / 1024)} KB; the limit is ${MAX_INPUT_FILE_BYTES / 1024} KB`);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  // Windows tools often write UTF-16 with a byte order mark.
+  const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
+  let text: string;
+  try {
+    text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error(`${file.name} is not a text file`);
+  }
+  if (text.includes('\0')) throw new Error(`${file.name} is not a text file`);
+  if (!text) throw new Error(`${file.name} is empty`);
+  return text;
+}
+
+/** A field that can take its value from a file; the file's name stands in for the text until removed. */
+function FileInput({ id, label, onText, children }: { id: string; label: string; onText: (text: string) => void; children: ReactNode }) {
+  const [file, setFile] = useState<{ name: string; size: number }>();
+  const [error, setError] = useState<string>();
+  const pick = async (f: File) => {
+    setError(undefined);
+    try {
+      onText(await readTextFile(f));
+      setFile({ name: f.name, size: f.size });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  return (
+    <>
+      {file ? (
+        <div className="attach-chip file-value">
+          <span className="attach-name" id={id} title={file.name}>{file.name}</span>
+          <span className="muted small">{Math.ceil(file.size / 1024)} KB</span>
+          <button type="button" className="icon-btn" aria-label={`Remove ${file.name}`} onClick={() => { setFile(undefined); onText(''); }}><Icon name="close" size={12} /></button>
+        </div>
+      ) : (
+        <div className="file-field">
+          {children}
+          <label className="button">
+            Attach file
+            <input type="file" className="visually-hidden" aria-label={`Attach a file for ${label}`} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void pick(f); }} />
+          </label>
+        </div>
+      )}
+      {error ? <span className="error" role="alert">{error}</span> : null}
+    </>
+  );
+}
+
+/** `files` lets text and JSON fields be filled from an attached file. */
+export function SchemaFields({ schema, values, onChange, idPrefix = 'f', files = false }: { schema: JsonSchema | null | undefined; values: Record<string, string | boolean>; onChange: (v: Record<string, string | boolean>) => void; idPrefix?: string; files?: boolean }) {
   const props = Object.entries(schema?.properties ?? {});
+  // A file is read asynchronously, so a change merges into the values as they are by then.
+  const latest = useRef(values);
+  latest.current = values;
+  const set = (k: string, v: string | boolean) => onChange((latest.current = { ...latest.current, [k]: v }));
   if (!props.length) return <p className="muted">This takes no inputs.</p>;
-  const set = (k: string, v: string | boolean) => onChange({ ...values, [k]: v });
   return (
     <div className="fields">
       {props.map(([name, p]) => {
@@ -211,6 +271,9 @@ export function SchemaFields({ schema, values, onChange, idPrefix = 'f' }: { sch
               required={required}
             />
           );
+        }
+        if (files && !p.enum && (t === 'string' || t === 'object' || (t === 'array' && typeOf(p.items ?? {}) !== 'string'))) {
+          input = <FileInput id={id} label={p.title ?? name} onText={(text) => set(name, text)}>{input}</FileInput>;
         }
         return (
           <div className={`field ${t === 'boolean' ? 'inline' : ''}`} key={name}>

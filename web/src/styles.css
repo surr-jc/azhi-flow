@@ -266,6 +266,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field.inline { flex-direction: row; align-items: center; gap: 8px; }
 .field label { font-weight: 500; font-size: calc(13px * var(--fs, 1)); }
+.file-field { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; }
+.file-field > input, .file-field > textarea { flex: 1; }
+.field .file-field label.button { padding: 6px 12px; }
+.file-value { align-self: flex-start; }
 .req { color: var(--bad); }
 .hint { font-size: calc(13px * var(--fs, 1)); color: var(--muted); }
 .signin { max-width: 480px; margin: 12vh auto; padding: 16px; }
