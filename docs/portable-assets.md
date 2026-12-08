@@ -25,6 +25,16 @@ For OAuth MCP servers, run `opencode mcp auth <server-name>` after configuration
 
 The workflow page can download its attached definitions as an OpenCode bundle. The bundle contains `opencode.jsonc`, agent files in `.opencode/agents/`, skill files in `.opencode/skills/<name>/SKILL.md`, and command files in `.opencode/commands/`.
 
+## Uploading your own skills
+
+**Toolbox > Upload skill** (or **Tools > Upload skill** in Build with chat) takes a skill folder with a `SKILL.md` (for example one under `.claude/skills`), a folder holding several, or a single Markdown file. It shows what would be stored, then adds each skill published. Uploading a name that exists saves a new version.
+
+Supporting files are kept when they are text of a type a workflow package allows, up to 64 KB each and 100 per skill. Binaries, hidden files and anything that looks like a secret are left out. Zip files are not read.
+
+To build a workflow from a skill, choose **Use in chat** on its card, or pin it under **Tools** in Build with chat. The server copies the skill into the draft under `harness/skills/<name>/`, and refuses a draft in which no step loads it. Skills load only in agent steps with `executor: opencode`, which are read-only: scripts in a skill are not run.
+
+API: `POST /v1/skills/upload` `{files: [{path, data}], dry_run?, replace?}` (author; `data` is base64).
+
 ## Finding things: live marketplaces
 
 The **Library** page (`/ui/assets`) has a **Discover** tab for each kind. The Azhi server searches live, so the web app needs no third-party access:

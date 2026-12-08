@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { ASSET_KINDS, addMcpServer, archiveAsset, attachAsset, createAsset, effectiveMcpServers, getAsset, harnessGuides, listAssets, openCodeGuide, publishAsset, renderClaudeCode, renderOpenCode, updateAsset, validateAsset, workflowAssets } from '../server/assets.js';
 import { BUILTIN_SOURCES, defaultDeps, importItem, marketConfig, resolve, saveMarketConfig, search, sourcesFor, type MarketDeps } from '../server/marketplace.js';
+import { previewSkills, saveSkills } from '../server/skills.js';
 import { AzhiError, ErrorClass } from '../lib/errors.js';
 import { requireRole } from './auth.js';
 import type { AppContext } from '../server/context.js';
@@ -20,6 +21,13 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: AppContext, deps:
     return addMcpServer(ctx, p.workspaceId, b, p.userId);
   });
   app.get('/v1/mcp-servers', async (req) => { const p = user(req); return effectiveMcpServers(ctx, p.workspaceId, z.object({ workflow: z.string().optional() }).parse(req.query).workflow); });
+  // Skills from the person's own machine. `dry_run` shows what would be stored, and nothing is written.
+  app.post('/v1/skills/upload', async (req) => {
+    const p = user(req); requireRole(p, 'author');
+    const b = z.object({ files: z.array(z.object({ path: z.string().min(1).max(400), data: z.string().max(200_000) })).min(1).max(500), dry_run: z.boolean().optional(), replace: z.boolean().optional() }).parse(req.body);
+    if (b.dry_run) return { skills: (await previewSkills(ctx, p.workspaceId, b.files)).map(({ definition: _d, ...s }) => s) };
+    return { saved: await saveSkills(ctx, p.workspaceId, b.files, Boolean(b.replace), p.userId) };
+  });
   app.get('/v1/assets/:id', async (req) => { const p = user(req); const a = await getAsset(ctx, p.workspaceId, (req.params as { id: string }).id); if (!a) throw new AzhiError(ErrorClass.invalidInput, 'portable asset not found'); return a; });
   app.post('/v1/assets', async (req) => { const p = user(req); requireRole(p, 'author'); return createAsset(ctx, p.workspaceId, body.parse(req.body), p.userId); });
   app.put('/v1/assets/:id', async (req) => { const p = user(req); requireRole(p, 'author'); const b = update.parse(req.body); return updateAsset(ctx, p.workspaceId, (req.params as { id: string }).id, b, p.userId); });

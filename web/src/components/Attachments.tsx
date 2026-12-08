@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { Icon } from '../icons';
 import { ErrorNote, Loading } from '../ui';
+import { SkillUpload, type SavedSkill } from './SkillUpload';
 
 /**
  * Files and workspace items attached to a builder chat message. Files are read to plain text by the
@@ -82,6 +83,12 @@ export function ToolPicker({ picked, onDone, onClose }: { picked: Pin[]; onDone:
   const q = useQuery({ queryKey: ['toolbox'], queryFn: () => api<ToolboxRow[]>('/v1/toolbox') });
   const [sel, setSel] = useState(() => new Map(picked.map((p) => [p.id, p])));
   const [find, setFind] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const uploaded = (saved: SavedSkill[]) => setSel((s) => {
+    const n = new Map(s);
+    for (const k of saved) if (n.size < 20) n.set(`asset:${k.id}`, { id: `asset:${k.id}`, name: k.slug, kind: 'skill' });
+    return n;
+  });
   useEffect(() => {
     const d = ref.current;
     if (d && !d.open) d.showModal();
@@ -94,6 +101,9 @@ export function ToolPicker({ picked, onDone, onClose }: { picked: Pin[]; onDone:
   });
   const rows = (q.data ?? []).filter((r) => !find || `${r.name} ${r.summary}`.toLowerCase().includes(find.toLowerCase()));
   return (
+    <>
+    {/* Beside the picker, not inside it, so closing this dialog does not close the picker. */}
+    {uploading ? <SkillUpload onSaved={uploaded} onClose={() => setUploading(false)} /> : null}
     <dialog ref={ref} className="dialog" aria-labelledby="pick-title" onClose={onClose}>
       <h2 id="pick-title">Use these in the workflow</h2>
       <p className="muted small">The builder will look each one up and use it where it fits. Pick up to 20. Nothing is changed or run.</p>
@@ -116,9 +126,11 @@ export function ToolPicker({ picked, onDone, onClose }: { picked: Pin[]; onDone:
         })}
       </div>
       <div className="row dialog-actions">
+        <button type="button" onClick={() => setUploading(true)}>Upload skill</button>
         <button type="button" onClick={() => ref.current?.close()}>Cancel</button>
         <button type="button" className="primary" onClick={() => { onDone([...sel.values()]); ref.current?.close(); }}>Use {sel.size || 'none'}</button>
       </div>
     </dialog>
+    </>
   );
 }

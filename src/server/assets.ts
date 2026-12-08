@@ -10,6 +10,20 @@ export type PortableDefinition = Record<string, unknown>;
 const slugPattern = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const SECRET_LIKE = /(sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{16,}|xox[bp]-[A-Za-z0-9-]{10,}|Bearer\s+(?!\{env:)[A-Za-z0-9._~+\/-]{20,})/;
 
+/** A skill's supporting files travel into workflow packages, so they follow the package's file rules: text of a known type. */
+const SKILL_FILE = /^(?:[A-Za-z0-9_-][A-Za-z0-9._@-]*\/)*(?:[A-Za-z0-9_-][A-Za-z0-9._@-]*\.(?:ya?ml|json|md|txt|py|ts|js|mjs|toml|lock|csv|html)|LICENSE|NOTICE)$/;
+export const SKILL_FILE_BYTES = 64 * 1024;
+export const SKILL_FILES = 100;
+
+/** Why a supporting file cannot be part of a skill, or undefined when it can. */
+export function skillFileProblem(path: string, text: unknown): string | undefined {
+  if (!SKILL_FILE.test(path) || path.includes('..') || path === 'SKILL.md') return 'not a supported file name or type';
+  if (typeof text !== 'string' || text.includes('\0') || text.includes('\uFFFD')) return 'not a text file';
+  if (Buffer.byteLength(text) > SKILL_FILE_BYTES) return `larger than ${SKILL_FILE_BYTES / 1024} KB`;
+  if (SECRET_LIKE.test(text)) return 'contains something that looks like a secret';
+  return undefined;
+}
+
 export function validateAsset(kind: AssetKind, slug: string, definition: PortableDefinition): string[] {
   const errors: string[] = [];
   if (!slugPattern.test(slug)) errors.push('slug must be lowercase letters, numbers, and single hyphens');
@@ -25,6 +39,18 @@ export function validateAsset(kind: AssetKind, slug: string, definition: Portabl
   if (kind === 'skill') {
     if (typeof definition.instructions !== 'string' || !definition.instructions.trim()) errors.push('skill requires instructions');
     if (!slugPattern.test(slug)) errors.push('OpenCode skill names must be lowercase kebab-case');
+    if (definition.files !== undefined) {
+      const files = definition.files;
+      if (!files || typeof files !== 'object' || Array.isArray(files)) errors.push('skill files must be a mapping of path to text');
+      else {
+        const entries = Object.entries(files);
+        if (entries.length > SKILL_FILES) errors.push(`a skill holds at most ${SKILL_FILES} files`);
+        for (const [path, text] of entries) {
+          const problem = skillFileProblem(path, text);
+          if (problem) errors.push(`skill file '${path}': ${problem}`);
+        }
+      }
+    }
   }
   if (kind === 'command' && (typeof definition.template !== 'string' || !definition.template.trim())) errors.push('command requires a template');
   return errors;
@@ -132,6 +158,8 @@ export async function effectiveMcpServers(ctx: AppContext, workspaceId: string, 
   return rows.map((a: any) => ({ ...a, attached: attached.has(a.id) }));
 }
 
+/** A skill's supporting files next to its SKILL.md, under the given folder. */
+const supporting = (folder: string, d: any) => Object.fromEntries(Object.entries((d.files ?? {}) as Record<string, string>).map(([p, t]) => [`${folder}/${p}`, t]));
 function frontmatter(data: Record<string, unknown>, content: string) { return `---\n${Object.entries(data).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n')}\n---\n\n${content.trim()}\n`; }
 export function renderOpenCode(assets: Array<{ kind: AssetKind; slug: string; definition: any }>) {
   const config: Record<string, any> = { '$schema': 'https://opencode.ai/config.json' };
@@ -144,6 +172,7 @@ export function renderOpenCode(assets: Array<{ kind: AssetKind; slug: string; de
     }
     if (a.kind === 'agent') files[`.opencode/agents/${a.slug}.md`] = frontmatter({ description: d.description ?? a.slug, mode: d.mode ?? 'all', model: d.model, temperature: d.temperature, steps: d.steps, permission: d.permission }, d.prompt);
     if (a.kind === 'skill') files[`.opencode/skills/${a.slug}/SKILL.md`] = frontmatter({ name: a.slug, description: d.description ?? a.slug, license: d.license, compatibility: 'opencode', metadata: d.metadata }, d.instructions);
+    if (a.kind === 'skill') Object.assign(files, supporting(`.opencode/skills/${a.slug}`, d));
     if (a.kind === 'command') files[`.opencode/commands/${a.slug}.md`] = frontmatter({ description: d.description ?? a.slug, agent: d.agent, model: d.model, subtask: d.subtask }, d.template);
   }
   if (Object.keys(mcp).length) config.mcp = mcp;
@@ -171,6 +200,7 @@ export function renderClaudeCode(assets: Array<{ kind: AssetKind; slug: string; 
     }
     if (a.kind === 'agent') files[`.claude/agents/${a.slug}.md`] = frontmatter({ name: a.slug, description: d.description ?? a.slug }, d.prompt);
     if (a.kind === 'skill') files[`.claude/skills/${a.slug}/SKILL.md`] = frontmatter({ name: a.slug, description: d.description ?? a.slug, license: d.license }, d.instructions);
+    if (a.kind === 'skill') Object.assign(files, supporting(`.claude/skills/${a.slug}`, d));
     if (a.kind === 'command') files[`.claude/commands/${a.slug}.md`] = frontmatter({ description: d.description ?? a.slug }, d.template);
   }
   if (Object.keys(servers).length) files['.mcp.json'] = `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`;
