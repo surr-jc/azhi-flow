@@ -42,7 +42,7 @@ function readSkill(root: string, main: { path: string; text: string }, others: A
   const instructions = main.text.slice(m?.[0].length ?? 0).replace(/^﻿/, '').trim();
   const description = String(meta.description ?? '').trim().slice(0, 2000);
   if (!slug) errors.push('SKILL.md needs a `name` in its frontmatter (or put it in a folder named after the skill)');
-  if (Buffer.byteLength(main.text) > SKILL_FILE_BYTES) errors.push(`SKILL.md is larger than ${SKILL_FILE_BYTES / 1024} KB`);
+  if (Buffer.byteLength(main.text) > SKILL_FILE_BYTES) errors.push(`SKILL.md is larger than ${SKILL_FILE_BYTES / 1024 / 1024} MB`);
   const secret = skillFileProblem('main.md', main.text);
   if (secret === 'contains something that looks like a secret') errors.push(`SKILL.md ${secret}; remove it and upload again`);
 

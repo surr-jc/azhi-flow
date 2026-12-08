@@ -21,6 +21,11 @@ describe('reading an uploaded skill folder', () => {
     expect(Object.keys(renderOpenCode([{ kind: 'skill', slug: s!.slug, definition: s!.definition }]))).toContain('.opencode/skills/release-notes/references/style.md');
   });
 
+  it('keeps large reference files', () => {
+    const [s] = parseSkillUpload([...folder, file('release-notes/references/catalog.json', `[${'1,'.repeat(400_000)}1]`)]);
+    expect(s).toMatchObject({ files: ['references/catalog.json', 'references/style.md'], skipped: [], errors: [] });
+  });
+
   it('reads several skills from one folder, even a hidden one, and a single Markdown file', () => {
     expect(parseSkillUpload([file('.claude/a/SKILL.md', 'Do a.'), file('.claude/b/SKILL.md', 'Do b.'), file('.claude/b/notes.md', 'n')]).map((s) => [s.slug, s.files])).toEqual([['a', []], ['b', ['notes.md']]]);
     expect(parseSkillUpload([file('triage-bugs.md', 'Triage.')])[0]).toMatchObject({ slug: 'triage-bugs', errors: [] });
@@ -37,7 +42,7 @@ const files = (executor: string, skills: string) => ({
 const script: FakeStep[] = [
   { tool: 'read_skill', input: { slug: 'release-notes' } },
   { tool: 'propose_workflow', input: { summary: 'ignores the skill', files: files('', ''), library_skills: ['release-notes'] } },
-  { tool: 'propose_workflow', input: { summary: 'uses the skill', files: files('    executor: opencode\n', 'harness:\n  opencode:\n    skills: [harness/skills/release-notes]\n    tools: [skill]\n'), library_skills: ['release-notes'] } },
+  { tool: 'propose_workflow', input: { summary: 'uses the skill', files: files('    executor: opencode\n', 'harness:\n  opencode:\n    skills: [harness/skills/release-notes]\n    tools: [skill, read]\n'), library_skills: ['release-notes'] } },
   { text: 'Drafted.' },
 ];
 

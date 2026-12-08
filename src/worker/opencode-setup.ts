@@ -1,5 +1,5 @@
 import { ApplicationFailure } from '@temporalio/common';
-import { cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
@@ -16,6 +16,8 @@ export interface OpencodeSetup {
   agent: string;
   command?: string;
   tools: Record<string, boolean>;
+  /** Path patterns of the step's skill folder, which lies outside its directory. */
+  skillPaths: string[];
   mcp: Record<string, { type: 'local'; command: string[]; environment: Record<string, string>; timeout: number; enabled: true }>;
 }
 
@@ -79,6 +81,9 @@ export function writeOpencodeSetup(h: OpencodeHarness, o: { pkgDir: string; conf
   }
 
   for (const d of h.skills ?? []) cpSync(inside(o.pkgDir, d.replace(/\/$/, ''))!, join(o.configDir, 'skill', nameOf(d)), { recursive: true });
+  // The folder's resolved path too: a temporary folder may sit behind a link (macOS).
+  const skillDir = join(o.configDir, 'skill');
+  const skillPaths = h.skills?.length ? [...new Set([skillDir, realpathSync(skillDir)].map((d) => `${d.split(sep).join('/')}/**`))] : [];
 
   const tools: Record<string, boolean> = Object.fromEntries((h.tools ?? []).map((t) => [t, true]));
   const mcp: OpencodeSetup['mcp'] = {};
@@ -99,5 +104,5 @@ export function writeOpencodeSetup(h: OpencodeHarness, o: { pkgDir: string; conf
     mcp[name] = { type: 'local', command: scrubbed, environment: { ...env, ...(m.environment ?? {}), ...(o.workspace ? { AZHI_WORKSPACE: o.workspace } : {}) }, timeout: 120_000, enabled: true };
     tools[`${name}_*`] = true;
   }
-  return { agent, ...(command ? { command } : {}), tools, mcp };
+  return { agent, ...(command ? { command } : {}), tools, mcp, skillPaths };
 }

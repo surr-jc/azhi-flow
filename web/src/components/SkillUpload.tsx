@@ -12,7 +12,7 @@ interface Preview { slug: string; name: string; description: string; files: stri
 interface Sent { path: string; data: string }
 
 /** Anything larger is over the server's per-file limit, so it stays on this computer. */
-const MAX_BYTES = 140 * 1024;
+const MAX_BYTES = 2 * 1024 * 1024;
 
 function toBase64(f: File): Promise<string> {
   return new Promise((resolve, reject) => {

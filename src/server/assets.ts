@@ -12,14 +12,15 @@ const SECRET_LIKE = /(sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{16,}|xox[bp]-[A-Za-z0-
 
 /** A skill's supporting files travel into workflow packages, so they follow the package's file rules: text of a known type. */
 const SKILL_FILE = /^(?:[A-Za-z0-9_-][A-Za-z0-9._@-]*\/)*(?:[A-Za-z0-9_-][A-Za-z0-9._@-]*\.(?:ya?ml|json|md|txt|py|ts|js|mjs|toml|lock|csv|html)|LICENSE|NOTICE)$/;
-export const SKILL_FILE_BYTES = 64 * 1024;
+export const SKILL_FILE_BYTES = 2 * 1024 * 1024;
+export const SKILL_BYTES = 10 * 1024 * 1024;
 export const SKILL_FILES = 100;
 
 /** Why a supporting file cannot be part of a skill, or undefined when it can. */
 export function skillFileProblem(path: string, text: unknown): string | undefined {
   if (!SKILL_FILE.test(path) || path.includes('..') || path === 'SKILL.md') return 'not a supported file name or type';
   if (typeof text !== 'string' || text.includes('\0') || text.includes('\uFFFD')) return 'not a text file';
-  if (Buffer.byteLength(text) > SKILL_FILE_BYTES) return `larger than ${SKILL_FILE_BYTES / 1024} KB`;
+  if (Buffer.byteLength(text) > SKILL_FILE_BYTES) return `larger than ${SKILL_FILE_BYTES / 1024 / 1024} MB`;
   if (SECRET_LIKE.test(text)) return 'contains something that looks like a secret';
   return undefined;
 }
@@ -45,6 +46,7 @@ export function validateAsset(kind: AssetKind, slug: string, definition: Portabl
       else {
         const entries = Object.entries(files);
         if (entries.length > SKILL_FILES) errors.push(`a skill holds at most ${SKILL_FILES} files`);
+        if (entries.reduce((n, [, t]) => n + (typeof t === 'string' ? Buffer.byteLength(t) : 0), 0) > SKILL_BYTES) errors.push(`a skill's files hold at most ${SKILL_BYTES / 1024 / 1024} MB together`);
         for (const [path, text] of entries) {
           const problem = skillFileProblem(path, text);
           if (problem) errors.push(`skill file '${path}': ${problem}`);

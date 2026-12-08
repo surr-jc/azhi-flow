@@ -29,9 +29,9 @@ The workflow page can download its attached definitions as an OpenCode bundle. T
 
 **Toolbox > Upload skill** (or **Tools > Upload skill** in Build with chat) takes a skill folder with a `SKILL.md` (for example one under `.claude/skills`), a folder holding several, or a single Markdown file. It shows what would be stored, then adds each skill published. Uploading a name that exists saves a new version.
 
-Supporting files are kept when they are text of a type a workflow package allows, up to 64 KB each and 100 per skill. Binaries, hidden files and anything that looks like a secret are left out. Zip files are not read.
+Supporting files are kept when they are text of a type a workflow package allows, up to 2 MB each, 100 files and 10 MB per skill. Binaries, hidden files and anything that looks like a secret are left out. Zip files are not read.
 
-To build a workflow from a skill, choose **Use in chat** on its card, or pin it under **Tools** in Build with chat. The server copies the skill into the draft under `harness/skills/<name>/`, and refuses a draft in which no step loads it. Skills load only in agent steps with `executor: opencode`, which are read-only: scripts in a skill are not run.
+To build a workflow from a skill, choose **Use in chat** on its card, or pin it under **Tools** in Build with chat. The server copies the skill into the draft under `harness/skills/<name>/`, and refuses a draft in which no step loads it. Skills load only in agent steps with `executor: opencode`, which are read-only: scripts in a skill are not run. To open a skill's other files the profile needs the `read` tool (`grep` helps with large ones); the step may read its own skill folder and nothing else outside its directory. The OpenCode 2 adapter (`AZHI_OPENCODE_MAJOR=2`) does not allow this yet.
 
 API: `POST /v1/skills/upload` `{files: [{path, data}], dry_run?, replace?}` (author; `data` is base64).
 

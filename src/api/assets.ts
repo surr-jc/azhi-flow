@@ -24,7 +24,7 @@ export function registerAssetRoutes(app: FastifyInstance, ctx: AppContext, deps:
   // Skills from the person's own machine. `dry_run` shows what would be stored, and nothing is written.
   app.post('/v1/skills/upload', async (req) => {
     const p = user(req); requireRole(p, 'author');
-    const b = z.object({ files: z.array(z.object({ path: z.string().min(1).max(400), data: z.string().max(200_000) })).min(1).max(500), dry_run: z.boolean().optional(), replace: z.boolean().optional() }).parse(req.body);
+    const b = z.object({ files: z.array(z.object({ path: z.string().min(1).max(400), data: z.string().max(3_000_000) })).min(1).max(500), dry_run: z.boolean().optional(), replace: z.boolean().optional() }).parse(req.body);
     if (b.dry_run) return { skills: (await previewSkills(ctx, p.workspaceId, b.files)).map(({ definition: _d, ...s }) => s) };
     return { saved: await saveSkills(ctx, p.workspaceId, b.files, Boolean(b.replace), p.userId) };
   });

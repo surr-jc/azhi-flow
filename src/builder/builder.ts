@@ -19,7 +19,7 @@ import { resolveSecret } from '../server/secrets.js';
 import { renderAttachments, type AttachmentInput } from './attachments.js';
 import { builderModels, copilotEndpoint, defaultBuilderModel } from './models.js';
 import { addProposedMcp, checkMcpConnectionProposal, checkMcpProposal, findIntegrations, integrationsOverview, connectionTools, listConnectionTools, type BuilderMcpConnectionProposal, type BuilderMcpProposal } from './integrations.js';
-import { workflowAssets } from '../server/assets.js';
+import { workflowAssets, SKILL_FILE_BYTES } from '../server/assets.js';
 import { skillPackageFiles } from '../server/skills.js';
 import { checkPackage, getVersion, type VersionRow } from '../server/workflows.js';
 
@@ -97,6 +97,8 @@ const RESULT_CHARS = 200_000;
 const PACKAGE_PATH = /^(?:workflow\.yaml|(?:profiles|schemas|templates|scripts|harness)\/(?:[A-Za-z0-9_-][A-Za-z0-9._@-]*\/)*(?:[A-Za-z0-9_-][A-Za-z0-9._@-]*\.(?:ya?ml|json|md|txt|py|ts|js|mjs|toml|lock|csv|html)|LICENSE|NOTICE))$/;
 /** Largest file the builder reads or writes. */
 const FILE_BYTES = 64 * 1024;
+/** A skill's reference files may be larger: they are copied from the library, not written or read whole by the model. */
+const fileLimit = (path: string) => (path.startsWith('harness/skills/') ? SKILL_FILE_BYTES : FILE_BYTES);
 /** Characters of file contents `read_workflow` loads at once; the rest is listed and read with `read_workflow_file`. */
 const LOAD_CHARS = 170_000;
 const SLUG = /^[a-z0-9][a-z0-9-]*$/;
@@ -333,7 +335,7 @@ const TOOLS: ModelTool[] = [
       properties: {
         summary: { type: 'string', description: 'Plain-language summary: what it does, assumptions, what the person must set up.' },
         files: { type: 'object', additionalProperties: { type: 'string' }, description: 'Package path to file text. A new workflow must include workflow.yaml; a change (new_version_of) lists only added or changed files.' },
-        library_skills: { type: 'array', items: { type: 'string' }, description: 'Names of published library skills the workflow uses. The server copies each into harness/skills/<name>/. An agent step with executor: opencode must use a profile with harness.opencode.skills: [harness/skills/<name>] and tools including skill.' },
+        library_skills: { type: 'array', items: { type: 'string' }, description: 'Names of published library skills the workflow uses. The server copies each into harness/skills/<name>/. An agent step with executor: opencode must use a profile with harness.opencode.skills: [harness/skills/<name>] and tools including skill, and read and grep when the skill has other files.' },
         remove: { type: 'array', items: { type: 'string' }, description: 'With new_version_of: paths of the current version to delete.' },
         new_version_of: { type: 'string', description: 'Set to the workflow id only when the person asked to change that existing workflow.' },
         base_version: { type: 'integer', description: 'With new_version_of: the version number the change starts from, when the person chose one; leave out for the latest.' },
@@ -587,7 +589,7 @@ export async function applyChange(
   if (!v) return { ok: false, errors: [`there is no workflow '${slug}' to make a new version of; leave new_version_of out for a new workflow`] };
   const base: Record<string, unknown> = {};
   for (const f of v.manifest.files) {
-    if (!PACKAGE_PATH.test(f.path) || f.size > FILE_BYTES) continue;
+    if (!PACKAGE_PATH.test(f.path) || f.size > fileLimit(f.path)) continue;
     base[f.path] = (await packageFile(ctx, workspaceId, v.package_hash, f.path)).toString('utf8');
   }
   const errors: string[] = [];
@@ -629,7 +631,7 @@ export async function checkProposal(
   for (const [path, text] of entries) {
     if (typeof text !== 'string') errors.push(`${path}: file contents must be text`);
     else if (!PACKAGE_PATH.test(path) || path.includes('..')) errors.push(`${path}: files are workflow.yaml or live under profiles/, schemas/, templates/, scripts/ or harness/`);
-    else if (text.length > FILE_BYTES) errors.push(`${path}: at most ${FILE_BYTES / 1024} KB per file`);
+    else if (Buffer.byteLength(text) > fileLimit(path)) errors.push(`${path}: at most ${fileLimit(path) / 1024} KB per file`);
     else clean[path] = text;
   }
   if (!('workflow.yaml' in clean)) errors.push('the package needs workflow.yaml');
@@ -698,11 +700,17 @@ export function unusedSkills(files: Record<string, string>, skills: string[]): s
   const loaded = new Set<string>();
   for (const name of profiles) {
     const h = (parse(files[`profiles/${name}.yaml`] ?? '') ?? {}).harness?.opencode;
-    if (h?.tools?.includes('skill')) for (const s of h.skills ?? []) loaded.add(String(s).replace(/\/$/, ''));
+    if (!h?.tools?.includes('skill')) continue;
+    for (const s of h.skills ?? []) {
+      const dir = String(s).replace(/\/$/, '');
+      // Without `read` the agent sees a skill's other files listed but cannot open them.
+      const more = Object.keys(files).some((p) => p.startsWith(`${dir}/`) && p !== `${dir}/SKILL.md`);
+      if (!more || h.tools.includes('read')) loaded.add(dir);
+    }
   }
   return skills
     .filter((s) => !loaded.has(`harness/skills/${s}`))
-    .map((s) => `library skill '${s}' is not loaded by any step: an agent node needs executor: opencode and a profile with harness.opencode.skills: [harness/skills/${s}] and tools: [skill]`);
+    .map((s) => `library skill '${s}' is not loaded by any step: an agent node needs executor: opencode and a profile with harness.opencode.skills: [harness/skills/${s}] and tools: [skill, read, grep] (read is required when the skill has other files)`);
 }
 
 /** What profiles drafted in this session use: the builder's own provider (OpenCode's is github-copilot, on executor opencode). */
