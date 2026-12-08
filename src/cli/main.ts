@@ -13,6 +13,7 @@ import { migrate } from '../db/migrate.js';
 import { loadDefinitionText } from '../definition/load.js';
 import { packageFromDirectory, type PackageSource } from '../definition/package.js';
 import { workflowSchema } from '../definition/schema.js';
+import { allowSlowConnects } from '../lib/connect.js';
 import { staticCatalog, type ToolCatalog } from '../gateway/types.js';
 import { ALL_ROLES, startServer, type ServerRole } from '../server/server.js';
 import { ApiClient } from '../worker/api-client.js';
@@ -26,6 +27,8 @@ import { parseTrustPolicy } from '../security/signing.js';
 import type { RunPlanReport } from '../plan/run-plan.js';
 import type { ResumeCheck } from '../plan/resume-check.js';
 import { bold, dim, green, printDiagnostics, printPlan, red, table, yellow } from './output.js';
+
+allowSlowConnects();
 
 const program = new Command('azhi').description('Azhi Flow: governed, durable agent workflows').version('0.1.0', '-V');
 // `--version` belongs to `resume` and `tool` when it follows them; Commander would take it for the root's anywhere in the arguments.
