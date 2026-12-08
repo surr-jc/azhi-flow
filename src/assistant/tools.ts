@@ -109,6 +109,7 @@ const DOCS = [
   'docs/windows-local-setup.md',
   'docs/workflow-builder.md',
   'docs/model-defaults.md',
+  'docs/run-inputs.md',
   'docs/loops-and-subworkflows.md',
   'docs/context-sharing.md',
   'docs/fit-to-sign-ins.md',
