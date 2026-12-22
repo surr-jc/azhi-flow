@@ -272,24 +272,92 @@ export async function getRunDetail(ctx: AppContext, workspaceId: string, runId: 
   };
 }
 
-/** Runs newest first; `q` is text found in the run's inputs, or the start of its id. */
+export interface RunFilter { workflow?: string; before?: string; since?: string; q?: string; top_level?: boolean }
+
+/** The WHERE clause shared by the run list and its counts; parameters start at $1 = workspace. */
+function runWhere(f: RunFilter, params: unknown[]) {
+  const esc = f.q?.replace(/[\\%_]/g, (c) => `\\${c}`);
+  const at = (v: unknown) => `$${params.push(v)}`;
+  const wf = at(f.workflow ?? null), before = at(f.before ?? null), since = at(f.since ?? null), like = at(esc ? `%${esc}%` : null), prefix = at(esc ? `${esc}%` : null), top = at(f.top_level === true);
+  return `r.workspace_id=$1 AND (${wf}::text IS NULL OR w.slug = ${wf})
+    AND (${before}::timestamptz IS NULL OR r.created_at < ${before}) AND (${since}::timestamptz IS NULL OR r.created_at >= ${since})
+    AND (${like}::text IS NULL OR r.inputs::text ILIKE ${like} OR r.id LIKE ${prefix})
+    AND (${top}::boolean IS NOT TRUE OR r.snapshot->'parent' IS NULL)`;
+}
+
+const SORT = { created: 'r.created_at', duration: 'duration_s', cost: 'u.cost' } as const;
+
+/**
+ * Runs newest first unless `sort` says otherwise; `q` is text found in the run's inputs, or the start of its id.
+ * Each row carries what the list shows without opening the run: its model cost (null when any turn has no
+ * price), how far it got, the step it is on or failed at, and its error class and message.
+ */
 export async function listRuns(
   ctx: AppContext,
   workspaceId: string,
-  q: { limit: number; state?: string[]; workflow?: string; before?: string; since?: string; q?: string; top_level?: boolean },
+  q: RunFilter & { limit: number; state?: string[]; offset?: number; sort?: keyof typeof SORT; order?: 'asc' | 'desc' },
 ) {
-  const esc = q.q?.replace(/[\\%_]/g, (c) => `\\${c}`);
-  return (
+  const params: unknown[] = [workspaceId];
+  const where = runWhere(q, params);
+  const state = `$${params.push(q.state?.length ? q.state : null)}`;
+  const dir = q.order === 'asc' ? 'ASC' : 'DESC';
+  const rows = (
     await ctx.pool.query(
-      `SELECT r.id, r.state, r.flags, r.trigger, r.test, r.inputs, r.created_at, r.ended_at, r.snapshot->'parent'->>'run_id' AS parent_run_id, w.slug AS workflow, v.version FROM runs r
+      `SELECT r.id, r.state, r.flags, r.trigger, r.test, r.inputs, r.created_at, r.ended_at, r.snapshot->'parent'->>'run_id' AS parent_run_id, w.slug AS workflow, v.version,
+         r.error->>'class' AS error_class, r.error->>'message' AS error_message,
+         EXTRACT(EPOCH FROM (COALESCE(r.ended_at, now()) - r.created_at))::float8 AS duration_s,
+         jsonb_array_length(COALESCE(v.plan->'nodes', '[]'::jsonb)) AS steps_total,
+         (SELECT count(DISTINCT node_id)::int FROM node_attempts d WHERE d.run_id = r.id AND d.state = 'succeeded') AS steps_done,
+         s.node_id AS step, s.state AS step_state,
+         (SELECT count(*)::int FROM runs c WHERE c.workspace_id = r.workspace_id AND c.snapshot->'parent'->>'run_id' = r.id) AS children,
+         u.turns, u.unpriced, u.cost, u.currency
+       FROM runs r
        JOIN workflow_versions v ON v.id = r.workflow_version_id JOIN workflows w ON w.id = v.workflow_id
-       WHERE r.workspace_id=$1 AND ($3::text[] IS NULL OR r.state = ANY($3)) AND ($4::text IS NULL OR w.slug = $4) AND ($5::timestamptz IS NULL OR r.created_at < $5)
-         AND ($6::timestamptz IS NULL OR r.created_at >= $6) AND ($7::text IS NULL OR r.inputs::text ILIKE $7 OR r.id LIKE $8)
-         AND ($9::boolean IS NOT TRUE OR r.snapshot->'parent' IS NULL)
-       ORDER BY r.created_at DESC LIMIT $2`,
-      [workspaceId, q.limit, q.state?.length ? q.state : null, q.workflow ?? null, q.before ?? null, q.since ?? null, esc ? `%${esc}%` : null, esc ? `${esc}%` : null, q.top_level === true],
+       LEFT JOIN LATERAL (SELECT node_id, state FROM node_attempts a WHERE a.run_id = r.id ORDER BY started_at DESC, attempt DESC LIMIT 1) s ON true
+       LEFT JOIN LATERAL (
+         SELECT count(*)::int AS turns, count(*) FILTER (WHERE cost_label = 'unavailable')::int AS unpriced, sum(cost)::float8 AS cost, min(currency) AS currency FROM usage_records x WHERE x.run_id = r.id
+       ) u ON true
+       WHERE ${where} AND (${state}::text[] IS NULL OR r.state = ANY(${state}))
+       ORDER BY ${SORT[q.sort ?? 'created']} ${dir} NULLS LAST, r.created_at DESC LIMIT $${params.push(q.limit)} OFFSET $${params.push(q.offset ?? 0)}`,
+      params,
     )
   ).rows;
+  return rows.map(({ error_class, error_message, steps_total, steps_done, step, step_state, turns, unpriced, cost, currency, duration_s, ...r }) => ({
+    ...r,
+    duration_s: Math.round(duration_s),
+    error: error_class ? { class: error_class, message: error_message ?? '' } : null,
+    steps: { done: steps_done ?? 0, total: steps_total, current: step ?? null, current_state: step_state ?? null },
+    // Same rule as a run's own usage summary: a cost only when every model turn was priced.
+    usage: { turns, cost: turns && !unpriced ? { amount: cost, currency } : null },
+  }));
+}
+
+/**
+ * Counts by state for the run list's filters, and each workflow's typical (median) duration over its
+ * succeeded runs in the last 30 days, when it has at least three. Typical is null where unknown.
+ */
+export async function runStats(ctx: AppContext, workspaceId: string, f: RunFilter) {
+  const params: unknown[] = [workspaceId];
+  const where = runWhere(f, params);
+  const [states, typical] = await Promise.all([
+    ctx.pool.query(
+      `SELECT r.state, count(*)::int AS n FROM runs r JOIN workflow_versions v ON v.id = r.workflow_version_id JOIN workflows w ON w.id = v.workflow_id WHERE ${where} GROUP BY r.state`,
+      params,
+    ),
+    ctx.pool.query(
+      `SELECT w.slug AS workflow, percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (r.ended_at - r.created_at)))::float8 AS seconds, count(*)::int AS n
+       FROM runs r JOIN workflow_versions v ON v.id = r.workflow_version_id JOIN workflows w ON w.id = v.workflow_id
+       WHERE r.workspace_id=$1 AND r.state = 'succeeded' AND r.ended_at IS NOT NULL AND r.created_at >= now() - interval '30 days' AND ($2::text IS NULL OR w.slug = $2)
+       GROUP BY w.slug`,
+      [workspaceId, f.workflow ?? null],
+    ),
+  ]);
+  const by_state: Record<string, number> = Object.fromEntries(states.rows.map((r) => [r.state, r.n]));
+  return {
+    total: Object.values(by_state).reduce((a, b) => a + b, 0),
+    by_state,
+    typical_seconds: Object.fromEntries(typical.rows.filter((r) => r.n >= 3).map((r) => [r.workflow, Math.round(r.seconds)])) as Record<string, number>,
+  };
 }
 
 export async function runEvents(ctx: AppContext, workspaceId: string, runId: string, after = 0, limit = 500) {

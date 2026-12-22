@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api, applyTheme, getTheme, setToken, type Me, type Theme } from '../api';
 import { Icon } from '../icons';
 import { Link } from '../router';
+import { Loading } from '../ui';
 
 const SIZE_KEY = 'azhi-text-size';
 // Larger only: the UI never goes below its 13px floor.
@@ -96,7 +97,7 @@ function QuotaUsage() {
   return (
     <div className="profile-quota">
       <span className="muted small">Quota usage</span>
-      {!q.data ? <span className="muted small">Loading…</span> : q.data.providers.map((p) => (
+      {!q.data ? <Loading variant="inline" /> : q.data.providers.map((p) => (
         <details key={p.id} className="quota-prov">
           <summary className="quota-head">
             <Icon name="chevron-down" size={14} className="quota-caret" />

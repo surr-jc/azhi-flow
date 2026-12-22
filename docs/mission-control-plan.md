@@ -73,6 +73,27 @@ bound. Once a limit is used up, the run plan of every workflow with agent steps 
 and audited (`schedule.occurrence_refused`) instead of retried. Test runs still work. Alerts
 fire at 80% and at 100%.
 
+A limit has a `unit`: `usd` (default) or `copilot_credits`. A credit limit sums the GitHub Copilot
+AI credits recorded on each turn (`usage_records.credits`), is never converted to dollars, and
+holds back only runs with a Copilot agent step; money limits still hold back every workflow with
+agent steps. A money limit and a credit limit can exist for the same scope. On the Usage page the
+credit limit is "Azhi Flow cap": optional, and measured on Azhi Flow's own credits.
+
+The organization's credits are read live from GitHub (`GET /v1/copilot/org-credits`, kept for a
+minute) with the workspace's Copilot sign-in (`github-copilot-token`):
+
+- organization: `settings.copilot_billing.org` if an admin set it (`PUT /v1/settings/copilot-billing`,
+  audited), else the sign-in's only Copilot organization;
+- pool: seats from `GET /orgs/{org}/copilot/billing` times the plan's included credits per seat
+  (Business 1,900, Enterprise 3,900); GitHub has no endpoint for the pool itself;
+- used: `GET /organizations/{org}/settings/billing/ai_credit/usage` for this month, for the
+  organization and with `user=` the sign-in's login (what GitHub billed to Azhi Flow).
+
+Both organization endpoints need an organization admin. Without one, the section shows the
+sign-in's own allowance from `copilot_internal/user` (as the run page does), which needs no admin. Anything GitHub withholds stays null with a reason
+in `problems`, never a token. The server pool size (`AZHI_COPILOT_CREDIT_POOL`) is only a fallback
+when GitHub gives no seats, and refuses nothing.
+
 ## New API endpoints
 
 All read endpoints are workspace-scoped and need a user token; writes reuse existing endpoints.
@@ -82,7 +103,8 @@ All read endpoints are workspace-scoped and need a user token; writes reuse exis
 - `GET /v1/approvals?state=pending`: waiting approvals across runs, with the node's role,
   decision schema, message, payload and expiry. Deciding still uses `POST /v1/runs/:id/approvals`.
 - `GET /v1/runs?state=&workflow=&before=`: filters and paging on the existing list.
-- `GET /v1/usage/summary?days=`: spend and tokens by day and workflow.
+- `GET /v1/usage/summary?days=`: spend and tokens by day and workflow, plus totals, cost per run
+  against the period before, cost per run by day, unpriced models and this month's Copilot credits.
 - `GET /v1/audit?limit=&before=`: audit events (role admin).
 - `GET /v1/alerts/history`, `GET|PUT /v1/settings/alerts`, `POST /v1/settings/alerts/test`.
 - `GET|PUT /v1/budgets`, `DELETE /v1/budgets/:id`.

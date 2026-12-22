@@ -104,7 +104,18 @@ export interface RunRow {
   parent_run_id?: string | null;
   workflow: string;
   version: number;
+  /** Seconds from creation to end, or to now while open. */
+  duration_s?: number;
+  error?: { class: string; message: string } | null;
+  /** Distinct steps that succeeded, steps in the plan, and the step most recently started. */
+  steps?: { done: number; total: number; current: string | null; current_state: string | null };
+  /** cost is null when the run made no model calls or any call had no price. */
+  usage?: { turns: number; cost: { amount: number; currency: string } | null };
+  children?: number;
 }
+
+/** Counts for the run list's filters, and each workflow's median succeeded duration (last 30 days). */
+export interface RunStats { total: number; by_state: Record<string, number>; typical_seconds: Record<string, number> }
 
 export interface Approval {
   run_id: string;
@@ -210,6 +221,8 @@ export interface JsonSchema {
   items?: JsonSchema;
   default?: unknown;
   format?: string;
+  /** On a run input: the value may come from an attached file. */
+  contentMediaType?: string;
 }
 
 export interface RunPlan {

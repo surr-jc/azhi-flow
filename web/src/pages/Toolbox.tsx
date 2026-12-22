@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { api, atLeast } from '../api';
 import { useMe } from '../App';
 import { Popup } from '../components/Popup';
+import { SkillUpload } from '../components/SkillUpload';
 import { ManagePanel } from '../components/ToolboxManage';
 import { Icon } from '../icons';
 import { Link } from '../router';
@@ -42,6 +43,7 @@ export function Toolbox() {
   const [group, setGroup] = useState<Group | 'all'>('all');
   const [text, setText] = useState('');
   const [open, setOpen] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
   const canEdit = atLeast(me.data?.role, 'author');
   const items = q.data ?? [];
   const counts = useMemo(() => Object.fromEntries(GROUPS.map((g) => [g.key, g.key === 'all' ? items.length : items.filter((i) => i.group === g.key).length])) as Record<Group | 'all', number>, [items]);
@@ -55,7 +57,7 @@ export function Toolbox() {
       <PageHead
         title="Toolbox"
         sub="Everything your agents can use. Open an item to view, edit, attach or delete it. Install new ones from the Library."
-        actions={canEdit ? <Link to="/ui/library" className="button primary">Find in the Library</Link> : undefined}
+        actions={canEdit ? <><button type="button" onClick={() => setUploading(true)}>Upload skill</button> <Link to="/ui/library" className="button primary">Find in the Library</Link></> : undefined}
       />
       <ErrorNote error={q.error} />
       {attention ? <div className="update-note tb-alert" role="status"><span><b>{attention} item{attention === 1 ? ' needs' : 's need'} setup</b> before workflows can use {attention === 1 ? 'it' : 'them'}.</span></div> : null}
@@ -84,6 +86,7 @@ export function Toolbox() {
           </div>
         </div>
       </div>
+      {uploading ? <SkillUpload onSaved={() => setGroup('skills')} onClose={() => setUploading(false)} /> : null}
       {opened ? <ItemDetails item={opened} canEdit={canEdit} admin={atLeast(me.data?.role, 'admin')} onClose={() => setOpen(null)} /> : null}
     </>
   );
@@ -111,6 +114,7 @@ function Card({ item, onOpen }: { item: Item; onOpen: () => void }) {
       </p>
       <div className="row">
         <button type="button" onClick={onOpen} aria-haspopup="dialog">Open</button>
+        {item.kind === 'skill' && item.status === 'ready' ? <Link to={`/ui/workflows/new?pin=${encodeURIComponent(item.id)}&name=${encodeURIComponent(item.name)}&prompt=${encodeURIComponent(`Create a workflow that uses the ${item.name} skill`)}`} className="small">Use in chat</Link> : null}
         {item.group === 'mcp' && item.status === 'ready' ? <Link to={`/ui/workflows/new?prompt=${encodeURIComponent(`Add the ${item.name} MCP server to a workflow`)}`} className="small">Use in chat</Link> : null}
       </div>
     </article>

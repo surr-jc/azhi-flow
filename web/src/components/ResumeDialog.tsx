@@ -45,7 +45,7 @@ export function ResumeDialog({ runId, workflow, current, onClose, onStarted }: {
           ))}
         </select>
       </label>
-      {check.isLoading || versions.isLoading ? <Loading lines={2} /> : null}
+      {check.isLoading || versions.isLoading ? <Loading /> : null}
       <ErrorNote error={versions.error ?? check.error ?? start.error} />
       {c ? (
         <>

@@ -14,7 +14,7 @@ export const MAX_HISTORY_BYTES = 1_000_000;
 export async function runConfirmedAction(d: AssistantDeps, p: Caller, name: string, rawArgs: unknown, via: 'web' | 'slack') {
   const { tool, args } = checkCall(p, name, rawArgs);
   if (tool.effect !== 'act') throw new AzhiError(ErrorClass.invalidInput, `${name} is not an action`);
-  const result = await tool.run(d, p, args);
+  const result = await tool.run({ ...d, via }, p, args);
   await audit(d.ctx, p.workspaceId, p.userId, 'assistant.action', { tool: tool.name, args, via });
   return result;
 }

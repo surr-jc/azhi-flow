@@ -395,7 +395,7 @@ function StartRun({ versionId, slug, draft, schema, plan: workflowPlan, workflow
   const passed = pre.data?.checks.filter((c) => c.status === 'ok') ?? [];
   return (
     <form onSubmit={(e) => { e.preventDefault(); go(false); }}>
-      <SchemaFields schema={schema} values={values} onChange={setValues} />
+      <SchemaFields schema={schema} values={values} onChange={setValues} files />
       <section className="model-choice" aria-label="Choice for this run">
         <h3>Models and harness for this run</h3>
         <ModelChoice

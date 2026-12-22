@@ -426,7 +426,7 @@ function StepAgent({ node, runId, open }: { node: string; runId: string; open: b
   const attempt = Math.max(0, ...list.map((e) => e.attempt));
   const shown = list.filter((e) => e.attempt === attempt);
   if (!enabled) return <p className="muted small">Agent transcripts are turned off on this server.</p>;
-  if (!shown.length) return <p className="muted small">{loaded ? 'No agent messages yet.' : 'Loading…'}</p>;
+  if (!shown.length) return loaded ? <p className="muted small">No agent messages yet.</p> : <Loading />;
   return (
     <div className="sa-chat">
       {attempt > 1 ? <p className="muted small">Attempt {attempt}</p> : null}

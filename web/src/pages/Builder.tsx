@@ -161,7 +161,11 @@ export function WorkflowBuilder() {
   const abort = useRef<AbortController | null>(null);
   // Files and pinned items wait here until the message is sent; they are not kept in the saved conversation except as the text the model read.
   const [files, setFiles] = useState<Attached[]>([]);
-  const [pins, setPins] = useState<Pin[]>([]);
+  // `?pin=` (a skill card's Use in chat) starts with that item pinned.
+  const [pins, setPins] = useState<Pin[]>(() => {
+    const id = route.search.get('pin');
+    return id ? [{ id, name: route.search.get('name') ?? 'skill', kind: 'skill' }] : [];
+  });
   const [picking, setPicking] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [savedAs, setSavedAs] = useState<Record<string, string>>({});

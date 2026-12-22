@@ -2,7 +2,7 @@ import type { ExecutionPlan } from '../compiler/plan.js';
 import type { ApprovalNode } from '../definition/types.js';
 import { postMessage } from '../gateway/tools/slack.js';
 import { buildRunPlan } from '../plan/run-plan.js';
-import { budgetStatus, describeBudget } from './budgets.js';
+import { budgetAmount, budgetStatus, describeBudget } from './budgets.js';
 import { audit } from './catalog.js';
 import type { AppContext } from './context.js';
 import { resolveSecret } from './secrets.js';
@@ -101,9 +101,9 @@ export async function computeAlerts(ctx: AppContext, workspaceId: string, princi
   }
   for (const b of budgets) {
     if (b.exceeded) {
-      alerts.push({ key: `budget:${b.id}:${b.resets_at}`, level: 'critical', kind: 'budget.exceeded', message: `${describeBudget(b)} is used up (${b.currency} ${b.spent.toFixed(2)} of ${b.limit.toFixed(2)}); new runs are refused until ${b.resets_at}`, ...(b.workflow ? { workflow: b.workflow } : {}) });
+      alerts.push({ key: `budget:${b.id}:${b.resets_at}`, level: 'critical', kind: 'budget.exceeded', message: `${describeBudget(b)} is used up (${budgetAmount(b, b.spent)} of ${budgetAmount(b, b.limit)}); new runs are refused until ${b.resets_at}`, ...(b.workflow ? { workflow: b.workflow } : {}) });
     } else if (b.used_pct >= 80) {
-      alerts.push({ key: `budget80:${b.id}:${b.resets_at}`, level: 'warning', kind: 'budget.near', message: `${describeBudget(b)} is ${b.used_pct}% used (${b.currency} ${b.spent.toFixed(2)} of ${b.limit.toFixed(2)})`, ...(b.workflow ? { workflow: b.workflow } : {}) });
+      alerts.push({ key: `budget80:${b.id}:${b.resets_at}`, level: 'warning', kind: 'budget.near', message: `${describeBudget(b)} is ${b.used_pct}% used (${budgetAmount(b, b.spent)} of ${budgetAmount(b, b.limit)})`, ...(b.workflow ? { workflow: b.workflow } : {}) });
     }
   }
   for (const r of refused.rows) {

@@ -7,6 +7,7 @@ import { registerMcpRoutes } from '../src/api/mcp.js';
 import { checkToolProposal, registerProposedTool } from '../src/builder/builder.js';
 import { checkMcpConnectionProposal, listConnectionTools } from '../src/builder/integrations.js';
 import { migrate } from '../src/db/migrate.js';
+import { ErrorClass } from '../src/lib/errors.js';
 import { createContext, type AppContext } from '../src/server/context.js';
 import { discoverMcpTools } from '../src/server/mcp.js';
 import { decryptSecret, encryptSecret } from '../src/security/secrets.js';
@@ -177,6 +178,18 @@ describe('remote MCP OAuth by discovery', () => {
     expect(refreshes[0]!.body.get('grant_type')).toBe('refresh_token');
     expect(refreshes[0]!.body.get('resource')).toBe(fx.mcpUrl);
     expect(refreshes[0]!.body.get('refresh_token')).toBe('refresh-1');
+  });
+
+  it('does not ask for a new sign-in when the token endpoint cannot be reached', async () => {
+    fx = await startMcpOAuthServer();
+    const id = await signedIn();
+    await age(id);
+    await ctx.pool.query(`UPDATE mcp_connections SET oauth_token_url='http://127.0.0.1:1/token' WHERE id=$1`, [id]);
+    await expect(discoverMcpTools(ctx, WS, id)).rejects.toMatchObject({ errorClass: ErrorClass.transient });
+    const after = await status(id);
+    expect(after).toMatchObject({ status: 'error', oauth: { connected: true } });
+    expect(after.last_error).toContain('retried on next use');
+    expect(after.last_error).not.toContain('Sign in again');
   });
 
   it('asks the user to sign in again when the server stops accepting the token', async () => {

@@ -256,6 +256,19 @@ describe.skipIf(!up)('mission control', () => {
     await page.close();
   });
 
+  it('lets an admin set the first Copilot credit limit before any Copilot use, then shows the full section', async () => {
+    const page = await open('/ui/usage');
+    await page.getByText('No Copilot use yet.', { exact: false }).waitFor();
+    await page.getByLabel('Azhi Flow cap in credits (optional)').fill('1500');
+    await page.getByRole('button', { name: 'Set cap' }).click();
+    await page.getByText('Credits by workflow').waitFor();
+    await page.locator('.gv-limit', { hasText: 'of 1,500 AI credits' }).waitFor();
+    const made = (await h.api.get<any[]>('/v1/budgets')).find((b) => b.unit === 'copilot_credits');
+    expect(made).toMatchObject({ workflow: null, period: 'month', limit: 1500 });
+    await h.api.del(`/v1/budgets/${made.id}`);
+    await page.close();
+  });
+
   it('sets a spend limit and the Slack alerts channel from the browser', async () => {
     const page = await open('/ui/usage');
     await page.getByRole('heading', { name: 'Spend limits' }).waitFor();
@@ -288,7 +301,9 @@ describe.skipIf(!up)('mission control', () => {
     await page.waitForURL(/q=needle/);
     await page.getByRole('cell', { name: /needle-team/ }).waitFor();
     expect(await page.locator('tbody tr').count()).toBe(1);
+    expect(await h.api.get<any>('/v1/runs/stats?q=needle')).toMatchObject({ total: 1 });
     const today = new Date().toLocaleDateString('en-CA');
+    await page.getByLabel('Time range').selectOption('custom');
     await page.getByLabel('From').fill(today);
     await page.getByRole('cell', { name: /needle-team/ }).waitFor();
     await page.getByLabel('To', { exact: true }).fill('2020-01-01');

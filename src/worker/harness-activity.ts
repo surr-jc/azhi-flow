@@ -219,12 +219,13 @@ export function harnessActivities(o: ScriptWorkerOptions & { capabilities: Worke
               ...(setup?.mcp ?? {}),
             },
             // Built-in tools off, then only the bridge's tools (and the profile's read-only tools and MCP servers) on;
-            // every permission denied, so reads stay inside the step's directory.
+            // every permission denied, so reads stay inside the step's directory and the folder holding its own skills
+            // (a skill's reference files). The rest of the config folder, which holds the model key, stays closed.
             // A write-mode workspace adds OpenCode's file-editing tools (from the workflow, never from the profile);
             // the shell stays off and edits stay inside the checkout.
             tools: { '*': false, ...Object.fromEntries(OPENCODE_AMBIENT_TOOLS.map((t) => [t, false])), ...(setup?.tools ?? {}), ...(writable ? Object.fromEntries(OPENCODE_EDIT_TOOLS.map((t) => [t, true])) : {}), [`${MCP_NAME}_*`]: true, ...(dcp ? { compress: true } : {}) },
             ...(dcp ? { plugin: [pathToFileURL(dcp.path).href] } : {}),
-            permission: { edit: writable ? 'allow' : 'deny', bash: 'deny', webfetch: 'deny', external_directory: 'deny', doom_loop: 'deny' },
+            permission: { edit: writable ? 'allow' : 'deny', bash: 'deny', webfetch: 'deny', external_directory: setup?.skillPaths.length ? { '*': 'deny', ...Object.fromEntries(setup.skillPaths.map((p) => [p, 'allow'])) } : 'deny', doom_loop: 'deny' },
             autoupdate: false,
             share: 'disabled',
           }),

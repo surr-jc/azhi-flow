@@ -1,4 +1,4 @@
-import { budgetStatus, describeBudget } from '../server/budgets.js';
+import { budgetAmount, budgetStatus, describeBudget, exceededBudgets } from '../server/budgets.js';
 import type { PlanNode } from '../compiler/plan.js';
 import type { TaintReport } from '../compiler/taint.js';
 import type { AgentNode, RetrieveNode, ScriptNode, SubworkflowNode } from '../definition/types.js';
@@ -395,10 +395,12 @@ export async function buildRunPlan(ctx: AppContext, workspaceId: string, version
   if (!trust.signer) blockers.push({ code: 'worker_trust_denied', message: `package signature: ${trust.signatureError}` });
 
   // Spend limits (operations): a workflow with model turns may not start once a limit it falls
-  // under is used up. Workflows without agent nodes spend nothing and are not held back.
+  // under is used up. Workflows without agent nodes spend nothing and are not held back. A Copilot
+  // credit limit holds back only workflows with a Copilot agent step.
   if (plan.nodes.some((n) => n.type === 'agent')) {
-    for (const b of await budgetStatus(ctx, workspaceId, version.workflow_id)) {
-      if (b.exceeded) blockers.push({ code: 'budget_exceeded', message: `${describeBudget(b)} of ${b.currency} ${b.limit.toFixed(2)} is used up (${b.currency} ${b.spent.toFixed(2)} spent); it resets ${b.resets_at}` });
+    const copilot = nodes.some((n) => n.model?.provider === 'github-copilot');
+    for (const b of exceededBudgets(await budgetStatus(ctx, workspaceId, version.workflow_id), copilot)) {
+      blockers.push({ code: 'budget_exceeded', message: `${describeBudget(b)} of ${budgetAmount(b, b.limit)} is used up (${budgetAmount(b, b.spent)} spent); it resets ${b.resets_at}` });
     }
   }
 

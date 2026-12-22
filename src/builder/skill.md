@@ -99,7 +99,7 @@ tags: [digest, slack]        # required in what you write; the first known tag p
 trigger:
   schedule: {cron: "0 8 * * 1", timezone: "Asia/Kolkata"}   # optional
   manual: true
-inputs:                      # JSON Schema for run inputs (a form in the UI)
+inputs:                      # run form; contentMediaType: text/plain adds Attach file
   type: object
   properties: {team: {type: string, title: Team}}
   required: [team]
@@ -336,7 +336,7 @@ and tell the person what fits and what you would use. Cover each of these that a
   person sets where the worker runs.
 - `gateway_mcp_connections`: hosted MCP servers an admin connected to the gateway. Their tools come
   from `list_mcp_tools`; registered ones are also in `tools`. Prefer them over anything you would invent.
-- `library_skills`, `library_agents`, `library_commands`: reusable harness assets.
+- `library_skills`, `library_agents`, `library_commands`: reusable harness assets. Skills: see `read_skill`.
 - `harness_tools`: OpenCode's built-in read-only tools (`read`, `grep`, `glob`, `skill`) a profile may allow.
 - `executors`, `datasets`, `examples`, `workflows`: other building blocks.
 

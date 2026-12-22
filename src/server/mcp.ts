@@ -180,9 +180,11 @@ async function accessToken(ctx: AppContext, r: Row): Promise<string | undefined>
         await ctx.pool.query(`UPDATE mcp_connections SET oauth_tokens=$2, status='ready', last_error=NULL, updated_at=now() WHERE id=$1`, [r.id, encryptSecret(ctx.secretKey, JSON.stringify(next))]);
         return next.access_token as string;
       } catch (err) {
-        await ctx.pool.query(`UPDATE mcp_connections SET status='error', last_error=$2, updated_at=now() WHERE id=$1`, [r.id, `OAuth refresh failed: ${(err as Error).message}. Sign in again.`]);
+        // No answer says nothing about the sign-in: keep the tokens and let the next call try again.
+        const unanswered = (err as Error).name === 'TimeoutError' || (err instanceof TypeError && err.message === 'fetch failed');
+        await ctx.pool.query(`UPDATE mcp_connections SET status='error', last_error=$2, updated_at=now() WHERE id=$1`, [r.id, `OAuth refresh failed: ${(err as Error).message}. ${unanswered ? 'It is retried on next use.' : 'Sign in again.'}`]);
         await audit(ctx, r.workspace_id, r.created_by, 'mcp.oauth_failed', { connection: r.id, stage: 'refresh', error: (err as Error).message });
-        throw new AzhiError(ErrorClass.authorization, `MCP connection '${r.name}' OAuth refresh failed`);
+        throw new AzhiError(unanswered ? ErrorClass.transient : ErrorClass.authorization, `MCP connection '${r.name}' OAuth refresh failed`);
       } finally { refreshing.delete(r.id); }
     })();
     refreshing.set(r.id, pending);
