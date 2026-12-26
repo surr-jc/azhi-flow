@@ -1,5 +1,7 @@
 import { COPILOT_RATES } from '../agents/copilot-pricing.js';
+import { chatgptAuth } from '../agents/chatgpt-auth.js';
 import { PROVIDER_DEFAULTS } from '../agents/providers.js';
+import { freshChatgptAuth } from '../api/chatgpt.js';
 import { copilotApi, copilotPlanApi, copilotSignIn, OPENCODE_USER_AGENT } from '../api/copilot.js';
 import type { AppContext } from '../server/context.js';
 import { resolveSecret } from '../server/secrets.js';
@@ -7,7 +9,7 @@ import { resolveSecret } from '../server/secrets.js';
 /**
  * The models the workflow builder can use, per provider: the provider's own model list read with
  * the workspace key (Anthropic and OpenAI both have GET /v1/models), or a built-in list when that
- * call fails; for OpenCode, the GitHub Copilot model list its sign-in sees. One model per provider is recommended for workflow building; the person may pick any
+ * call fails; for OpenCode, the GitHub Copilot or ChatGPT plan model list its sign-in sees. One model per provider is recommended for workflow building; the person may pick any
  * other, or type an id the list does not show.
  */
 export interface BuilderModel {
@@ -50,10 +52,10 @@ const OPENAI_CHAT = /^(gpt-|o\d|chatgpt-)/i;
 export type ModelProviderId = 'anthropic' | 'openai' | 'opencode' | 'chatgpt';
 
 /**
- * The models OpenCode 1.18.34 offers on a ChatGPT plan (its ChatGPT login filters OpenAI's list to
- * these; the -fast variants are left out). There is no model-list call for a plan, so this list is fixed.
+ * The models OpenCode offers on a ChatGPT plan (checked 2026-12-26; the -fast, -flex, -ultrafast and
+ * -healthcare variants are left out), used when the plan's own list cannot be read.
  */
-const CHATGPT_BUILT_IN: BuilderModel[] = ['gpt-5.5', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.4', 'gpt-5.4-mini', 'gpt-5.3-codex-spark'].map((id) => ({ id, label: id }));
+const CHATGPT_BUILT_IN: BuilderModel[] = ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.4', 'gpt-5.4-mini'].map((id) => ({ id, label: id }));
 
 /**
  * The Copilot models this sign-in's plan lets the person use, as Copilot's own model picker shows
@@ -157,6 +159,31 @@ async function openaiModels(ctx: AppContext, key: string): Promise<BuilderModel[
   return [...new Set<string>(ids)].sort(byRank).map((id) => ({ id, label: id }));
 }
 
+/**
+ * The models a ChatGPT plan offers, as the Codex client's own model picker reads them (undocumented):
+ * those marked `visibility: list`, in OpenAI's order. OpenAI leaves out models newer than the client
+ * version it is told, so this names one no release reaches.
+ */
+async function chatgptModels(ctx: AppContext, workspaceId: string, credential: string, value: string): Promise<BuilderModel[]> {
+  const a = chatgptAuth(await freshChatgptAuth(ctx, workspaceId, credential, value));
+  if (!a) throw new Error(`secret ${credential} is not a ChatGPT sign-in`);
+  const body = await getJson(`${ctx.settings.chatgptApiUrl}/models?client_version=99.99.99`, {
+    authorization: `Bearer ${a.access}`,
+    originator: 'opencode',
+    'user-agent': OPENCODE_USER_AGENT,
+    ...(a.accountId ? { 'ChatGPT-Account-Id': a.accountId } : {}),
+  });
+  const list = (Array.isArray(body?.models) ? body.models : []) as Array<Record<string, any>>;
+  return list
+    .filter((m) => typeof m?.slug === 'string' && m.visibility === 'list')
+    .sort((x, y) => (x.priority ?? Infinity) - (y.priority ?? Infinity) || 0)
+    .map((m) => ({
+      id: m.slug,
+      label: typeof m.display_name === 'string' && m.display_name.trim() ? m.display_name.trim() : m.slug,
+      ...(Number.isFinite(m.context_window) && m.context_window > 0 ? { context_window: m.context_window as number } : {}),
+    }));
+}
+
 /** Puts the recommended model first and keeps the configured one in the list even if the provider did not report it. */
 function finish(provider: string, models: BuilderModel[], recommended: BuilderModels['recommended'], source: BuilderModels['source'], extra: Array<string | undefined>, note?: string): BuilderModels {
   const list = [...models];
@@ -179,8 +206,15 @@ export async function builderModels(ctx: AppContext, workspaceId: string, provid
   const secret = await resolveSecret(ctx, workspaceId, defaults.credential);
   let value: BuilderModels;
   if (provider === 'chatgpt') {
-    const rec = { id: configured ?? s.chatgptModel, reason: 'The model this server uses for ChatGPT plan steps (AZHI_CHATGPT_MODEL).' };
-    value = finish('chatgpt', CHATGPT_BUILT_IN, rec, 'built-in', [builderModel, configured], 'the models OpenCode offers on a ChatGPT plan; your plan may not include all of them');
+    let live: BuilderModel[] | undefined;
+    let note = 'the models OpenCode offers on a ChatGPT plan; your plan may not include all of them';
+    if (secret) live = await chatgptModels(ctx, workspaceId, defaults.credential, secret.value).catch((e) => ((note = `could not read your ChatGPT plan's model list (${(e as Error).message}); showing ${note}`), undefined));
+    const own = configured ?? s.chatgptModel;
+    // A live list is what the plan offers, so the configured model is recommended only when it is in it.
+    const rec = live?.length && !live.some((m) => m.id === own)
+      ? { id: live[0]!.id, reason: 'The model OpenAI lists first for your ChatGPT plan.' }
+      : { id: own, reason: 'The model this server uses for ChatGPT plan steps (AZHI_CHATGPT_MODEL).' };
+    value = live?.length ? finish('chatgpt', live, rec, 'live', [builderModel]) : finish('chatgpt', CHATGPT_BUILT_IN, rec, 'built-in', [builderModel, configured], note);
   } else if (provider === 'opencode') {
     let live: BuilderModel[] | undefined;
     let note: string | undefined;

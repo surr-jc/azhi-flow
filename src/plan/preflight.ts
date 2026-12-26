@@ -199,6 +199,8 @@ export async function preflight(ctx: AppContext, workspaceId: string, version: V
       }
       if (list.source !== 'live') return { ...base, status: 'warn' as const, message: `Could not verify that ${provider} offers ${name}${list.note ? ` (${list.note})` : ''}.` };
       if (list.models.some((x) => x.id === name)) return { ...base, status: 'ok' as const, message: `${provider} offers ${name}.` };
+      // The plan's list is what Codex's picker shows; OpenAI still serves some models it leaves out.
+      if (listProvider === 'chatgpt') return { ...base, status: 'warn' as const, message: `Your ChatGPT plan's model list does not show ${name} (used by ${np.id}); the step fails if OpenAI no longer serves it.` };
       const some = list.models.slice(0, 5).map((x) => x.id).join(', ');
       return { ...base, status: 'fail' as const, message: `${provider} does not offer ${name} (used by ${np.id}); it offers ${some}${list.models.length > 5 ? ', …' : ''}.`, fix: `Choose another model for this step: the profile's model, or --model with --force-model for this run.` };
     });

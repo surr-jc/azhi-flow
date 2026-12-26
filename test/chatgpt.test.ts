@@ -52,10 +52,16 @@ async function startFakeIssuer() {
 /** OpenAI's Codex endpoint: Responses API answered only as an event stream. First a tool call, then ask_user. */
 async function startFakeCodex() {
   const requests: Array<{ url: string; headers: Record<string, unknown>; body: any }> = [];
+  const models = { status: 200, gets: [] as Array<{ url: string; headers: Record<string, unknown> }>, list: [] as Array<Record<string, unknown>> };
   const server: Server = createServer((req, res) => {
     let raw = '';
     req.on('data', (d) => (raw += d));
     req.on('end', () => {
+      if (req.method === 'GET') {
+        models.gets.push({ url: req.url!, headers: req.headers });
+        res.writeHead(models.status, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ models: models.list }));
+      }
       const body = JSON.parse(raw);
       requests.push({ url: req.url!, headers: req.headers, body });
       if (!body.stream) {
@@ -74,7 +80,7 @@ async function startFakeCodex() {
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const a = server.address() as { port: number };
-  return { url: `http://127.0.0.1:${a.port}`, requests, close: () => new Promise<void>((r) => server.close(() => r())) };
+  return { url: `http://127.0.0.1:${a.port}`, requests, models, close: () => new Promise<void>((r) => server.close(() => r())) };
 }
 
 describe('plan tokens', () => {
@@ -182,12 +188,38 @@ describe.skipIf(!up)('ChatGPT plan sign-in', () => {
     expect((await h.api.post<any>('/v1/chatgpt/check', { secret: 'nothing-here' })).message).toContain('No sign-in is saved');
   });
 
+  it('lists the models the ChatGPT plan offers, read from OpenAI with the sign-in', async () => {
+    const a = chatgptAuth((await resolveSecret(h.server.ctx, ws, 'openai-chatgpt-auth'))!.value)!;
+    await h.api.put('/v1/secrets/openai-chatgpt-auth', { value: JSON.stringify({ openai: { ...a, access: 'at_models', expires: Date.now() + 5 * 3600_000 } }) });
+    const url = '/v1/model-options/models?provider=openai-chatgpt&refresh=1';
+    codex.models.status = 500;
+    const down = await h.api.get<any>(url);
+    expect(down).toMatchObject({ source: 'built-in', note: expect.stringContaining('HTTP 500') });
+    codex.models.status = 200;
+    codex.models.list = [
+      { slug: 'gpt-7-sol', display_name: 'GPT-7 Sol', visibility: 'list', priority: 2, context_window: 500000 },
+      { slug: 'gpt-hidden', display_name: 'Hidden', visibility: 'hide', priority: 0 },
+      { slug: 'gpt-7-astra', display_name: 'GPT-7 Astra', visibility: 'list', priority: 1 },
+    ];
+    const live = await h.api.get<any>(url);
+    // The server's own model is not on this plan, so it is neither listed nor recommended.
+    expect(live).toMatchObject({ source: 'live', recommended: { id: 'gpt-7-astra' } });
+    expect(live.models).toEqual([{ id: 'gpt-7-astra', label: 'GPT-7 Astra' }, { id: 'gpt-7-sol', label: 'GPT-7 Sol', context_window: 500000 }]);
+    expect(codex.models.gets.at(-1)!.url).toMatch(/^\/models\?client_version=/);
+    expect(codex.models.gets.at(-1)!.headers).toMatchObject({ authorization: 'Bearer at_models', 'chatgpt-account-id': 'acct_123' });
+    codex.models.list.push({ slug: 'gpt-5.5', display_name: 'GPT-5.5', visibility: 'list', priority: 9 });
+    expect((await h.api.get<any>(url)).models[0].id).toBe('gpt-5.5');
+    codex.models.list = [];
+    await h.api.get<any>(url);
+  });
+
   it('lets the workflow builder chat on the ChatGPT plan, calling OpenAI\'s Codex endpoint as OpenCode does', async () => {
     const status = await h.api.get<any>('/v1/builder');
     expect(status.providers.find((p: any) => p.id === 'chatgpt')).toMatchObject({ ready: true, label: 'OpenCode (ChatGPT plan)', model: 'gpt-5.5' });
-    const models = await h.api.get<any>('/v1/builder/models?provider=chatgpt');
+    const models = await h.api.get<any>('/v1/builder/models?provider=chatgpt&refresh=1');
     expect(models.models[0].id).toBe('gpt-5.5');
-    expect(models.models.map((m: any) => m.id)).toContain('gpt-5.4-mini');
+    expect(models).toMatchObject({ source: 'built-in' });
+    expect(models.models.map((m: any) => m.id)).toContain('gpt-6.3-astra');
     // A sign-in good for hours: used as is.
     const a = chatgptAuth((await resolveSecret(h.server.ctx, ws, 'openai-chatgpt-auth'))!.value)!;
     await h.api.put('/v1/secrets/openai-chatgpt-auth', { value: JSON.stringify({ openai: { ...a, access: 'at_live', expires: Date.now() + 5 * 3600_000 } }) });

@@ -40,7 +40,8 @@ offer fails the step with the list it does offer.
 - **Build with chat:** once signed in, the builder's Provider list has **OpenCode (ChatGPT plan)**.
   The builder calls OpenAI's Codex endpoint the way OpenCode does (no OpenCode process needed), and
   the profiles it drafts use `provider: openai-chatgpt` on `executor: opencode` steps. Its model list
-  is the fixed list OpenCode offers on a ChatGPT plan; your plan may not include every model.
+  is read from OpenAI with your sign-in (the list Codex's own model picker shows), so new models appear
+  without an Azhi update. When that call fails, a built-in list is shown with the reason.
 
 ## Claude plan (Claude Agent SDK steps)
 
