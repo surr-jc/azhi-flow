@@ -112,7 +112,7 @@ One item is still open: npm skipped the install scripts of 4 packages, which may
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `npm warn allow-scripts` for `@swc/core`, `esbuild`, `opencode-ai`, `protobufjs` | npm 11 no longer runs install scripts until approved | `npm approve-scripts --allow-scripts-pending`, review, then `npm install` again; startup works without it |
+| `npm warn allow-scripts` for `@swc/core`, `esbuild`, `@opencode/cli`, `protobufjs` | npm 11 no longer runs install scripts until approved | `npm approve-scripts --allow-scripts-pending`, review, then `npm install` again; startup works without it |
 | `node` not recognized right after installing | the current window has the old PATH | open a new PowerShell window |
 | Web UI asks for a token | the browser needs the local owner token | open the link from `npx azhi open` |
 | Port 7410 already in use | an earlier `azhi up` is still running | `npx azhi down`, then start again |

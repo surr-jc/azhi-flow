@@ -13,7 +13,7 @@ import { parse } from 'yaml';
 import { canonicalJson } from '../src/lib/hash.js';
 import { startFakeAnthropic, type FakeStep } from '../src/testing/fake-anthropic.js';
 import { startFakeOpenAI } from '../src/testing/fake-openai.js';
-import { opencodeBinary } from '../src/worker/capabilities.js';
+import { opencodeBinary } from '../src/worker/tools.js';
 import { startHarness, temporalAvailable, uploadDir, waitForRun } from '../test/helpers/harness.js';
 import { FIXTURES, type Fixture } from './fixtures.js';
 

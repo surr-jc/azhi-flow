@@ -10,7 +10,7 @@ import { ErrorClass } from '../lib/errors.js';
  * Turns a profile's OpenCode section into files in the step's config folder (OPENCODE_CONFIG_DIR):
  * `agent/<name>.md`, `command/<name>.md` and `skill/<name>/`. Azhi writes the frontmatter of
  * agents and commands itself, so a package file contributes only its description and body and
- * cannot switch tools or permissions back on. Checked against OpenCode 1.18.34.
+ * cannot switch tools or permissions back on. Checked against OpenCode 2.6.7.
  */
 export interface OpencodeSetup {
   agent: string;
@@ -59,7 +59,7 @@ function splitFrontmatter(text: string): { description?: string; body: string } 
 const nameOf = (p: string) => basename(p).replace(/\.md$/i, '').toLowerCase().replace(/[^a-z0-9-]+/g, '-');
 const markdown = (meta: Record<string, unknown>, body: string) => `---\n${stringify(meta).trim()}\n---\n${body}\n`;
 
-/** OpenCode's own secrets in its environment, never passed on to a package's MCP servers (OPENCODE_PASSWORD is 2.x's name). */
+/** OpenCode's own secrets in its environment, never passed on to a package's MCP servers. */
 export const OPENCODE_PRIVATE_ENV = ['OPENCODE_AUTH_CONTENT', 'OPENCODE_SERVER_PASSWORD', 'OPENCODE_PASSWORD'];
 export const MCP_LAUNCHER = fileURLToPath(new URL('../../bin/azhi-mcp-launch.js', import.meta.url));
 

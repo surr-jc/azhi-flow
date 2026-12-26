@@ -4,18 +4,15 @@ import { join } from 'node:path';
 import { parse } from 'yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startFakeAnthropic, type FakeRequest, type FakeStep } from '../src/testing/fake-anthropic.js';
-import { opencodeBinary } from '../src/worker/capabilities.js';
-import { dcpPlugin, opencode2Binary } from '../src/worker/tools.js';
+import { dcpPlugin, opencodeBinary } from '../src/worker/tools.js';
 import { startHarness, temporalAvailable, uploadDir, waitForRun, type Harness } from './helpers/harness.js';
 
 /**
  * OpenCode conformance (spec section 9: each adapter has a pinned harness version and a
  * conformance run). OpenCode runs for real against a scripted Anthropic-compatible endpoint, so
  * the suite needs no provider key; what it checks is the adapter's contract, not model quality.
- * AZHI_OPENCODE_MAJOR=2 runs the same suite on the OpenCode 2 adapter.
  */
-const two = process.env.AZHI_OPENCODE_MAJOR === '2';
-const up = (await temporalAvailable()) && Boolean(two ? opencode2Binary() : opencodeBinary());
+const up = (await temporalAvailable()) && Boolean(opencodeBinary());
 const MODEL = 'conformance-model';
 
 let script: FakeStep[] | ((r: FakeRequest) => FakeStep[]) = [];
@@ -102,7 +99,7 @@ describe.skipIf(!up)('OpenCode adapter conformance', () => {
     expect(d.run.flags.usage_incomplete).toBe(true);
     const m = d.context_manifests.find((x: any) => x.node_id === 'explain');
     expect(m.items.at(-1)).toMatchObject({ source: 'opencode', content_hash: 'unobservable' });
-    expect(h.slack.messages.at(-1)!.text).toBe('1 of 4 runs failed (r3).');
+    expect(h.slack.messages.at(-1)!.text).toBe('agent-check (post): 1 of 4 runs failed (r3).');
 
     // The run page's agent transcript: prompts, the tool call with its result, and the submitted output.
     const tx = await h.api.get<any>(`/v1/runs/${run_id}/transcript?node=explain`);
@@ -180,7 +177,7 @@ describe.skipIf(!up)('OpenCode adapter conformance', () => {
 
   it.skipIf(!dcpPlugin())('lets DCP compress the conversation but keeps the gateway tool results', async () => {
     const harnessVersion = (await uploadDir(h.api, harnessPackage())).version.id;
-    // Look the runs up, compress everything so far, then submit. DCP's message ids are m0001 (1.x) or @1@ (2.x).
+    // Look the runs up, compress everything so far, then submit. DCP's message ids look like @1@.
     script = (r) => {
       const text = JSON.stringify(r.messages);
       if (!r.tools.length) return [{ text: 'title' }];

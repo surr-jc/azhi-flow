@@ -5,7 +5,6 @@ import { useMe } from '../App';
 import { ago, Badge, ErrorNote, Json, Loading, PageHead, Panel, RunLink, Table, when } from '../ui';
 
 interface Concurrency { max_runs_per_repo: number; source: 'workspace' | 'server'; server_default: number; repos: Array<{ repo: string; running: string[]; held: string[] }> }
-interface HarnessSettings { opencode_major: 1 | 2 | null; workers: Array<{ name: string; opencode: { 1: string | null; 2: string | null } }> }
 interface Worker { id: string; name: string; owner_id: string; task_queue: string; capabilities: Record<string, any>; trust_policy: Record<string, any>; last_heartbeat: string; online: boolean }
 
 export function Workers() {
@@ -21,7 +20,6 @@ export function Workers() {
           {q.data.map((w) => <WorkerCard key={w.id} w={w} />)}
         </div>
       )}
-      <HarnessSdk />
       <RepoConcurrency />
       <LocalFolders />
     </>
@@ -123,48 +121,6 @@ function WorkerCard({ w }: { w: Worker }) {
       </div>
       <details className="wk-caps"><summary>Capabilities</summary><Json value={w.capabilities} /></details>
     </article>
-  );
-}
-
-/** Which OpenCode SDK every OpenCode step of every workflow runs on; the workers must have that major installed. */
-function HarnessSdk() {
-  const me = useMe();
-  const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['settings', 'harness'], queryFn: () => api<HarnessSettings>('/v1/settings/harness'), refetchInterval: 5_000 });
-  const save = useMutation({
-    mutationFn: (value: 1 | 2 | null) => api('/v1/settings/harness', { method: 'PUT', body: { opencode_major: value } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['settings', 'harness'] }),
-  });
-  const admin = atLeast(me.data?.role, 'admin');
-  const current = q.data?.opencode_major ?? null;
-  const capable = (m: 1 | 2) => q.data?.workers.filter((w) => w.opencode[m]).length ?? 0;
-  return (
-    <Panel title="OpenCode SDK">
-      <ErrorNote error={q.error ?? save.error} />
-      {!q.data ? <Loading /> : (
-        <>
-          <p className="muted wk-lede">
-            The OpenCode version every OpenCode step runs on, for all workflows. Now: <strong>{current === null ? 'each worker\'s own default' : `OpenCode ${current}.x`}</strong>.
-            {' '}Steps wait for a worker that has the chosen version; install 2.x on a worker with <code>azhi setup --opencode2</code>.
-          </p>
-          <fieldset className="wk-choices" disabled={!admin || save.isPending}>
-            <legend>SDK for all workflows</legend>
-            {([
-              { value: null, title: 'Worker default', note: 'Each worker uses its own' },
-              { value: 1, title: 'OpenCode 1.x', note: `${capable(1)} online worker${capable(1) === 1 ? '' : 's'}` },
-              { value: 2, title: 'OpenCode 2.x', note: `${capable(2)} online worker${capable(2) === 1 ? '' : 's'}` },
-            ] as const).map((o) => (
-              <label key={String(o.value)} className={`wk-choice${current === o.value ? ' on' : ''}`}>
-                <input type="radio" name="opencode-major" checked={current === o.value} onChange={() => save.mutate(o.value as 1 | 2 | null)} />
-                <span className="wk-choice-title">{o.title}</span>
-                <span className="muted small">{o.note}</span>
-              </label>
-            ))}
-          </fieldset>
-          {admin ? null : <p className="hint">Only an admin can change this.</p>}
-        </>
-      )}
-    </Panel>
   );
 }
 

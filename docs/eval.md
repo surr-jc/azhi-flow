@@ -77,11 +77,11 @@ when the label is unambiguous: one line, one defect.
 
 ## What the suite has caught
 
-`runaway-tools` first found that on the OpenCode 1 adapter (the `pr-review` default), `max_tool_calls`
+`runaway-tools` first found that on the OpenCode 1 adapter (since removed), `max_tool_calls`
 reached only the gateway bridge (`src/agents/gateway-mcp.ts`), so it counted only gateway tool calls.
 OpenCode's own `read` and `grep`, and MCP tools such as repo-facts `file-diff`, were not counted, and
-a reviewer looping on them ran until the node `timeout` (15 minutes). The OpenCode 1 adapter now
-bounds model calls the way OpenCode 2 does: `max_tool_calls` + 2 repairs + 2, then the agent is asked
+a reviewer looping on them ran until the node `timeout` (15 minutes). The adapter
+bounds model calls: `max_tool_calls` + 2 repairs + 2, then the agent is asked
 to submit and gets 2 more calls, and otherwise the step fails as `contract_violation`.
 
 ## Not covered yet

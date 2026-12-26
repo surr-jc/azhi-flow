@@ -4,7 +4,6 @@ import { AzhiError, ErrorClass } from '../lib/errors.js';
 import { pendingApprovals } from './alerts.js';
 import { audit } from './catalog.js';
 import type { AppContext } from './context.js';
-import { opencodeMajorSetting } from './repo-slots.js';
 
 /**
  * Workspace summaries behind mission control's read endpoints (src/api/mission.ts) and the
@@ -228,18 +227,6 @@ export async function auditLog(ctx: AppContext, workspaceId: string, q: { limit:
       [workspaceId, q.before ?? null, q.limit],
     )
   ).rows;
-}
-
-/** The OpenCode SDK major for every OpenCode step in the workspace, and the versions online workers have. */
-export async function harnessSettings(ctx: AppContext, workspaceId: string) {
-  const online = (
-    await ctx.pool.query(`SELECT name, capabilities FROM workers WHERE workspace_id=$1 AND task_queue LIKE 'azhi-exec-%' AND last_heartbeat > now() - interval '30 seconds' ORDER BY name`, [workspaceId])
-  ).rows as Array<{ name: string; capabilities: { opencodeMajors?: Record<string, { version: string }>; runtimes?: { opencode?: { version: string; major?: number } } } }>;
-  const versions = (c: (typeof online)[number]['capabilities']) => ({
-    1: c.opencodeMajors?.['1']?.version ?? (c.runtimes?.opencode && (c.runtimes.opencode.major ?? 1) === 1 ? c.runtimes.opencode.version : null),
-    2: c.opencodeMajors?.['2']?.version ?? (c.runtimes?.opencode?.major === 2 ? c.runtimes.opencode.version : null),
-  });
-  return { opencode_major: await opencodeMajorSetting(ctx, workspaceId), workers: online.map((w) => ({ name: w.name, opencode: versions(w.capabilities) })) };
 }
 
 /** Turning a schedule on or off; the cron and inputs stay as published. The caller checks the role. */

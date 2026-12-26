@@ -208,7 +208,8 @@ export async function azhiRun(input: RunInput): Promise<RunStatus> {
       // A worker without continuation would drop the unknown field and work on the bare base: only ask workers that have it.
       // A worker without merge support would ignore merge_ref and hand on the bare head with no conflicts in it.
       // Only a worker started with local folders allowed may open one; any other would try to clone the label.
-      const needs = [...(prep.continuation ? ['workspace_continuation'] : []), ...(workspace?.mergeRef ? ['workspace_merge'] : []), ...(ws?.local ? ['workspace_local'] : []), ...(prep.opencodeMajor ? [`opencode_${prep.opencodeMajor}`] : [])];
+      // A worker from before OpenCode 1.x was removed could run the step on it.
+      const needs = [...(prep.continuation ? ['workspace_continuation'] : []), ...(workspace?.mergeRef ? ['workspace_merge'] : []), ...(ws?.local ? ['workspace_local'] : []), ...(executor === 'opencode' ? ['opencode_2'] : [])];
       const queue = await selectWorker(node.id, executor, 1, needs.length ? needs : undefined);
       const runToken = await bookkeeping.issueRunToken(workspaceId, runId, node.id, tools.map((t) => t.ref), [prep.credential, ...(workspace?.credential ? [workspace.credential] : [])]);
       const r = await exec(node, queue).runHarness({
@@ -218,7 +219,6 @@ export async function azhiRun(input: RunInput): Promise<RunStatus> {
         packageHash: snapshot.package_hash,
         executor: executor as HarnessExecutor,
         provider: prep.provider,
-        ...(prep.opencodeMajor ? { opencodeMajor: prep.opencodeMajor } : {}),
         runToken,
         credential: prep.credential,
         providerUrl: prep.providerUrl,

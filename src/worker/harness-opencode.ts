@@ -17,7 +17,7 @@ import { windowsSystemEnv } from '../lib/process.js';
 import { ApiClient } from './api-client.js';
 import type { WorkerCapabilities } from './capabilities.js';
 import { copilotAuth, MCP_CONNECT_MS, serverUrl, stopProcess, workerDcpConfig, type HarnessInput, type HarnessResult } from './harness-activity.js';
-import { Opencode2Transcript } from './opencode2-transcript.js';
+import { OpencodeTranscript } from './opencode-transcript.js';
 import { opencodeFetch, turnLimit } from './opencode-http.js';
 import { readProfileHarness, writeOpencodeSetup } from './opencode-setup.js';
 import { preparePackage, type ScriptWorkerOptions } from './script-activity.js';
@@ -28,10 +28,11 @@ import { resolveWorkspace, type HarnessWorkspace } from './continuation.js';
 import { openLocalWorkspace, type OpenLocalWorkspace } from './worktree.js';
 
 /**
- * The OpenCode 2 harness adapter, used when the worker sets AZHI_OPENCODE_MAJOR=2. Same isolation as the 1.x adapter
- * (harness-activity.ts): a private `opencode serve` per step with a password, an isolated HOME and config folder,
- * every tool denied except the Azhi gateway bridged over stdio MCP. What OpenCode 2 changed (checked against 2.1.4 and
- * again on 2.2.5, see .claude/plans/opencode-2-migration.md): the config is `providers` / `mcp.servers` / `permissions`; MCP tools are
+ * The OpenCode harness adapter (spec section 9): a private `opencode serve` per step with a password, an isolated HOME
+ * and config folder, every tool denied except the Azhi gateway bridged over stdio MCP. Output comes back through
+ * submit_output and is validated by the bridge. OpenCode owns its context and compaction, so the context manifest lists
+ * what Azhi put in and marks the rest as harness-owned. How OpenCode 2 works (first checked on 2.1.4, last on 2.6.7, see
+ * .claude/plans/opencode-2-migration.md): the config is `providers` / `mcp.servers` / `permissions`; MCP tools are
  * hidden behind Code Mode unless `codemode: false`; a prompt is queued and the turn awaited with `session.wait`;
  * sign-ins go in through the credential API (there is no in-memory auth variable); there is no doom-loop guard, so
  * the agent's `steps` bounds a turn.
@@ -39,7 +40,7 @@ import { openLocalWorkspace, type OpenLocalWorkspace } from './worktree.js';
 const MCP_NAME = 'azhi';
 const AGENT = 'azhi-step';
 /** OpenCode 2's file-editing tools, allowed only for a write-mode workspace. */
-export const OPENCODE2_EDIT_TOOLS = ['edit', 'write'];
+export const OPENCODE_EDIT_TOOLS = ['edit', 'write'];
 /** Model calls a step may make (OpenCode 2 has no doom-loop guard of its own). Azhi enforces it, see `limitHit`. */
 export const stepsFor = (maxToolCalls: number | undefined) => (maxToolCalls ?? 100) + MAX_REPAIRS + 2;
 /** Model calls allowed after the limit, to submit the result. */
@@ -49,6 +50,17 @@ export const WRAP_UP_CALLS = 2;
  * assistant message, which Anthropic models reject (the conversation must end with a user message).
  */
 const OPENCODE_STEPS_CEILING = 10_000;
+
+/**
+ * The API a declared Copilot model is called through. OpenCode asks Copilot which one a model has, but for a model
+ * declared in its config it always uses the Responses API, which not every custom endpoint has. This is the rule it
+ * uses for models whose API Copilot does not state: Responses for GPT-5 and later, Chat Completions for the rest.
+ */
+export function copilotPackage(model: string): string {
+  const gpt = /^gpt-(\d+)/.exec(model);
+  const responses = (gpt && Number(gpt[1]) >= 5 && !model.startsWith('gpt-5-mini')) || model.startsWith('grok-') || model.startsWith('mai-code-');
+  return responses ? '@opencode/ai/providers/openai-compatible-responses' : '@opencode/ai/providers/openai-compatible';
+}
 
 type Rule = { action: string; resource: string; effect: 'allow' | 'deny' };
 /** A request the provider rejected as malformed (a 400-class refusal other than auth, timeout or rate limit): resending it fails the same way. */
@@ -60,7 +72,7 @@ export function isRejectedRequest(err: { type?: string; status?: number }): bool
 
 type Message = { id: string; type: string; finish?: string; error?: { type: string; message: string; status?: number; response?: { body: string } }; tokens?: { input: number; output: number; reasoning: number; cache: { read: number; write: number } }; cost?: number };
 
-export async function runOpencode2(o: ScriptWorkerOptions & { capabilities: WorkerCapabilities }, input: HarnessInput, oc: { version: string; path: string }): Promise<HarnessResult> {
+export async function runOpencode(o: ScriptWorkerOptions & { capabilities: WorkerCapabilities }, input: HarnessInput, oc: { version: string; path: string }): Promise<HarnessResult> {
   const pkg = await preparePackage(o, input.packageHash);
   const profileHarness = input.profile ? readProfileHarness(pkg.dir, input.profile) : undefined;
   const ctx = Context.current();
@@ -81,7 +93,7 @@ export async function runOpencode2(o: ScriptWorkerOptions & { capabilities: Work
   let proc: ChildProcess | undefined;
   let client: OpenCodeClient | undefined;
   let sink: TranscriptSink | undefined;
-  let transcript: Opencode2Transcript | undefined;
+  let transcript: OpencodeTranscript | undefined;
   let workspaceToken: string | undefined;
   let chatgptSignIn: ChatgptAuth | undefined;
   let local: OpenLocalWorkspace | undefined;
@@ -123,14 +135,14 @@ export async function runOpencode2(o: ScriptWorkerOptions & { capabilities: Work
     const setup = profileHarness ? writeOpencodeSetup(profileHarness, { pkgDir: pkg.dir, configDir, system, gitEnv: isolatedGitEnv(home), workspace: input.workspace ? project : undefined }) : undefined;
     const agent = setup?.agent ?? AGENT;
     const copilotSignIn = copilot ? copilotAuth(key.value) : undefined;
-    const modelEntry = (m: string) => [m, { name: m, capabilities: { tools: true }, limit: { context: 200000, output: 8192 } }];
+    const modelEntry = (m: string) => [m, { name: m, ...(copilot ? { package: copilotPackage(m) } : {}), capabilities: { tools: true }, limit: { context: 200000, output: 8192 } }];
     // Deny everything, then allow the bridge, the profile's read-only tools and MCP servers, the file-editing tools in
     // write mode (never from the profile) and DCP's tool; edits and reads stay inside the step's directory.
     const permissions: Rule[] = [
       { action: '*', resource: '*', effect: 'deny' },
       { action: `${MCP_NAME}_*`, resource: '*', effect: 'allow' },
       ...Object.entries(setup?.tools ?? {}).filter(([, on]) => on).map(([t]): Rule => ({ action: t, resource: '*', effect: 'allow' })),
-      ...(writable ? OPENCODE2_EDIT_TOOLS.map((t): Rule => ({ action: t, resource: '*', effect: 'allow' })) : []),
+      ...(writable ? OPENCODE_EDIT_TOOLS.map((t): Rule => ({ action: t, resource: '*', effect: 'allow' })) : []),
       ...(dcp ? [{ action: 'compress', resource: '*', effect: 'allow' } as Rule] : []),
       { action: 'external_directory', resource: '*', effect: 'deny' },
     ];
@@ -258,7 +270,7 @@ export async function runOpencode2(o: ScriptWorkerOptions & { capabilities: Work
     const url = await serverUrl(proc, 30_000);
     const c = (client = OpenCode.make({ baseUrl: url, fetch: opencodeFetch, headers: { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` } }));
     const location = { directory: project };
-    transcript = new Opencode2Transcript(c, sink);
+    transcript = new OpencodeTranscript(c, sink);
     transcript.start();
     // OpenCode 2 has no in-memory sign-in: the Copilot or ChatGPT sign-in goes in through its credential API (it keeps
     // it in the step's own database, inside the step folder that is deleted at the end). Fields map as OpenCode 2's own
@@ -399,7 +411,7 @@ export async function runOpencode2(o: ScriptWorkerOptions & { capabilities: Work
         return await finish({ error: { class: /auth/i.test(message) || err.status === 401 || err.status === 403 ? ErrorClass.authorization : isRejectedRequest(err) ? ErrorClass.needsOperator : ErrorClass.transient, message: `opencode: ${message}` } }, state);
       }
       if (limitHit) {
-        // As in OpenCode 1, the first time always ask for the result: calls already on their way when the turn was
+        // The first time always ask for the result: calls already on their way when the turn was
         // interrupted are counted late, and can pass the wrap-up allowance before the agent was ever told to stop.
         if (stepLimitReached && transcript.calls >= allowed) {
           return await finish({ error: { class: ErrorClass.contractViolation, message: `the agent used its ${allowed} model calls and did not call ${SUBMIT_TOOL}` } }, state);
@@ -451,7 +463,7 @@ export async function runOpencode2(o: ScriptWorkerOptions & { capabilities: Work
     clearInterval(hb);
     transcript?.stop();
     await sink?.close();
-    if (chatgptSignIn && client && proc?.exitCode === null) await keepRenewedSignIn2(runApi, input.credential, client, chatgptSignIn);
+    if (chatgptSignIn && client && proc?.exitCode === null) await keepRenewedSignIn(runApi, input.credential, client, chatgptSignIn);
     if (proc) await stopProcess(proc);
     // The worktree stays; only the step's own folder (home, config) is deleted.
     await local?.close(input.nodeId).catch(() => {});
@@ -461,9 +473,9 @@ export async function runOpencode2(o: ScriptWorkerOptions & { capabilities: Work
 
 /**
  * When a step outlasts the ChatGPT access token, OpenCode renews it in its own credential store. OpenAI rotates the
- * refresh token, so the renewed sign-in goes back to the server (as the 1.x adapter does from auth.json).
+ * refresh token, so the renewed sign-in goes back to the server.
  */
-export async function keepRenewedSignIn2(runApi: ApiClient, credential: string, client: OpenCodeClient, given: ChatgptAuth) {
+export async function keepRenewedSignIn(runApi: ApiClient, credential: string, client: OpenCodeClient, given: ChatgptAuth) {
   try {
     const entry = (await client.credential.list()).find((e) => e.integrationID === 'openai' && e.active && e.value.type === 'oauth');
     if (!entry || entry.value.type !== 'oauth' || entry.value.refresh === given.refresh) return;

@@ -1,33 +1,35 @@
-import type { OpencodeClient } from '@opencode-ai/sdk/v2';
+import type { OpenCodeClient } from '@opencode/client';
 import type { TranscriptEntry } from '../agents/transcript.js';
 import type { TranscriptSink } from './transcript.js';
 
-type Client = OpencodeClient;
-type AnyPart = { id: string; sessionID: string; messageID: string; type: string; [k: string]: any };
-type AnyMessage = { id: string; sessionID: string; role: 'user' | 'assistant'; modelID?: string; providerID?: string; error?: { name: string; data?: { message?: string } }; time?: { created?: number } };
+type Event = { type: string; data?: any };
+type Message = { id: string; type: string; text?: string; model?: { id: string }; content?: any[]; error?: { type: string; message: string }; time?: { created?: number }; tokens?: any };
+type ToolEntry = TranscriptEntry & { kind: 'tool' };
+
+const toolText = (content: unknown): string | undefined =>
+  Array.isArray(content) ? content.map((c: any) => (c?.type === 'text' ? c.text : JSON.stringify(c))).join('\n') : undefined;
 
 /**
- * Turns an OpenCode session into transcript entries: the user's messages, the model's text and
- * reasoning, each tool call as it moves from pending to completed or error, and each model call's
- * tokens. Parts are followed live from OpenCode's event stream; `backfill` adds anything the
- * stream missed from the session's stored messages.
+ * Turns an OpenCode session into transcript entries. OpenCode 2 streams typed `session.*` events (text and reasoning
+ * deltas by ordinal, tool calls by call id, step ends with tokens) and stores messages whose content is a list of
+ * text, reasoning and tool blocks. Entries use the same ids live and in `backfill`, so the stored transcript is
+ * updated in place, not duplicated.
  */
 export class OpencodeTranscript {
   private sessionId: string | undefined;
-  private roles = new Map<string, AnyMessage>();
-  private parts = new Map<string, AnyPart>();
-  /** Text deltas for parts not seen yet, by part id. */
-  private pending = new Map<string, string>();
+  private model: string | undefined;
+  private texts = new Map<string, TranscriptEntry>();
+  private tools = new Map<string, ToolEntry>();
+  /** Assistant messages whose text arrived live; backfill leaves their text alone (it has no ordinals). */
+  private streamed = new Set<string>();
+  /** User input sent, by inbox id, until OpenCode delivers it to the session. */
+  private inbox = new Map<string, string>();
   private abort = new AbortController();
-  /** Model calls finished in the followed session: one step-finish part each (a part is updated more than once). */
-  private steps = new Set<string>();
-
-  get calls(): number {
-    return this.steps.size;
-  }
+  /** Model calls finished in the followed session, counted from the event stream. */
+  calls = 0;
 
   constructor(
-    private readonly client: Client,
+    private readonly client: OpenCodeClient,
     private readonly sink: TranscriptSink,
   ) {}
 
@@ -35,8 +37,7 @@ export class OpencodeTranscript {
   start() {
     void (async () => {
       try {
-        const sub = await this.client.event.subscribe(undefined, { signal: this.abort.signal, sseMaxRetryAttempts: 3 });
-        for await (const ev of sub.stream as AsyncIterable<{ type: string; properties: any }>) {
+        for await (const ev of this.client.event.subscribe({ signal: this.abort.signal }) as AsyncIterable<Event>) {
           if (this.abort.signal.aborted) break;
           this.onEvent(ev);
         }
@@ -46,8 +47,14 @@ export class OpencodeTranscript {
     })();
   }
 
-  follow(sessionId: string) {
+  follow(sessionId: string, model: string) {
     this.sessionId = sessionId;
+    this.model = model;
+  }
+
+  /** Input queued with `session.prompt`; shown when OpenCode hands it to the model. */
+  sent(inboxId: string, text: string) {
+    this.inbox.set(inboxId, text);
   }
 
   stop() {
@@ -55,112 +62,77 @@ export class OpencodeTranscript {
   }
 
   /** Adds the session's stored messages (the stream may have missed some). */
-  backfill(messages: Array<{ info: AnyMessage; parts?: AnyPart[] }>) {
+  backfill(messages: Message[]) {
     for (const m of messages) {
-      this.onMessage(m.info);
-      for (const p of m.parts ?? []) this.onPart(p);
+      if (m.type === 'user' && m.text) this.sink.put({ id: m.id, kind: 'user', text: m.text, at: m.time?.created });
+      if (m.type !== 'assistant') continue;
+      (m.content ?? []).forEach((c: any, i: number) => {
+        if (c.type === 'tool') this.putTool(c.id, { tool: c.name, status: c.state?.status === 'streaming' ? 'pending' : c.state?.status, input: c.state?.input, output: c.state?.status === 'completed' ? toolText(c.state.content) : undefined, error: c.state?.status === 'error' ? c.state.error?.message : undefined, at: c.time?.created });
+        else if (!this.streamed.has(m.id) && (c.type === 'text' || c.type === 'reasoning') && c.text) this.sink.put({ id: `${m.id}-${c.type}-${i}`, kind: c.type === 'text' ? 'assistant' : 'reasoning', text: c.text, at: m.time?.created });
+      });
+      if (m.tokens) this.putStep(m.id, m.tokens, m.model?.id);
+      if (m.error && m.error.type !== 'aborted') this.sink.put({ id: `${m.id}-error`, kind: 'error', text: `${m.error.type}: ${m.error.message}`, model: m.model?.id, at: Date.now() });
     }
   }
 
-  private onEvent(ev: { type: string; properties: any }) {
-    if (ev.type === 'message.updated') this.onMessage(ev.properties.info);
-    else if (ev.type === 'message.part.updated') this.onPart(ev.properties.part, ev.properties.delta);
-    else if (ev.type === 'message.part.delta') this.onDelta(ev.properties);
-    else if (ev.type === 'session.error' && ev.properties?.sessionID === this.sessionId && ev.properties?.error) {
-      const e = ev.properties.error;
-      this.sink.put({ id: `session-error-${Date.now()}`, kind: 'error', text: `${e.name ?? 'error'}: ${e.data?.message ?? JSON.stringify(e.data ?? {})}`, at: Date.now() });
-    }
-  }
-
-  private onMessage(info: AnyMessage | undefined) {
-    if (!info || info.sessionID !== this.sessionId) return;
-    const before = this.roles.get(info.id);
-    this.roles.set(info.id, info);
-    // A part seen before its message was filed as the model's; file it again now the role is known.
-    if (!before) for (const p of this.parts.values()) if (p.messageID === info.id) this.emit(p);
-    if (info.role === 'assistant' && info.error && info.error.name !== 'MessageAbortedError') {
-      this.sink.put({ id: `${info.id}-error`, kind: 'error', text: `${info.error.name}: ${info.error.data?.message ?? ''}`.trim(), model: info.modelID, at: Date.now() });
-    }
-  }
-
-  private onPart(part: AnyPart | undefined, delta?: string) {
-    if (!part || part.sessionID !== this.sessionId) return;
-    const prev = this.parts.get(part.id);
-    // Text streams in; a part sent with only its newest piece keeps what came before.
-    if ((part.type === 'text' || part.type === 'reasoning') && !part.text && (delta || prev?.text)) part = { ...part, text: `${prev?.text ?? ''}${delta ?? ''}` };
-    // Deltas that came before the part was known become its text until the full text arrives.
-    const early = this.pending.get(part.id);
-    if (early !== undefined) {
-      this.pending.delete(part.id);
-      if (!part.text) part = { ...part, text: early };
-    }
-    this.parts.set(part.id, part);
-    if (part.type === 'step-finish') this.steps.add(part.id);
-    this.emit(part);
-  }
-
-  /** Newer servers stream text as separate deltas to a part's field. */
-  private onDelta(d: { sessionID?: string; partID?: string; field?: string; delta?: string } | undefined) {
-    if (!d?.partID || !d.delta || d.sessionID !== this.sessionId || d.field !== 'text') return;
-    const prev = this.parts.get(d.partID);
-    if (!prev) {
-      this.pending.set(d.partID, `${this.pending.get(d.partID) ?? ''}${d.delta}`);
-      return;
-    }
-    const part = { ...prev, text: `${prev.text ?? ''}${d.delta}` };
-    this.parts.set(part.id, part);
-    this.emit(part);
-  }
-
-  private emit(p: AnyPart) {
-    const msg = this.roles.get(p.messageID);
-    const at = p.time?.start ?? p.state?.time?.start ?? msg?.time?.created;
-    let e: TranscriptEntry | undefined;
-    switch (p.type) {
-      case 'text':
-        if (p.ignored || !p.text) return;
-        e = { id: p.id, kind: msg?.role === 'user' ? 'user' : 'assistant', text: p.text, at };
-        break;
-      case 'reasoning':
-        if (!p.text) return;
-        e = { id: p.id, kind: 'reasoning', text: p.text, at };
-        break;
-      case 'tool': {
-        const s = p.state ?? {};
-        e = {
-          id: p.id,
-          kind: 'tool',
-          tool: p.tool,
-          status: s.status,
-          input: s.input && Object.keys(s.input).length ? s.input : s.raw ? s.raw : undefined,
-          ...(s.status === 'completed' ? { output: typeof s.output === 'string' ? s.output : JSON.stringify(s.output) } : {}),
-          ...(s.status === 'error' ? { error: String(s.error) } : {}),
-          at,
-        };
-        break;
-      }
-      case 'step-finish':
-        e = {
-          id: p.id,
-          kind: 'step',
-          model: msg?.modelID,
-          text: p.reason,
-          tokens: { input: p.tokens?.input, output: p.tokens?.output, reasoning: p.tokens?.reasoning, cache_read: p.tokens?.cache?.read, cache_write: p.tokens?.cache?.write },
-          at: Date.now(),
-        };
-        break;
-      case 'retry':
-        e = { id: p.id, kind: 'error', text: `Model call failed, retrying (attempt ${p.attempt}): ${p.error?.data?.message ?? ''}`.trim(), at: p.time?.created };
-        break;
-      case 'compaction':
-        e = { id: p.id, kind: 'note', text: 'OpenCode compacted the conversation to fit the context window.', at };
-        break;
-      case 'subtask':
-        e = { id: p.id, kind: 'note', text: `Subtask for agent ${p.agent}: ${p.description}`, at };
-        break;
-      default:
+  private onEvent(ev: Event) {
+    const d = ev.data;
+    if (!d || d.sessionID !== this.sessionId) return;
+    switch (ev.type) {
+      case 'session.inbox.delivered': {
+        const text = this.inbox.get(d.inboxID);
+        if (text !== undefined) this.sink.put({ id: d.inboxID, kind: 'user', text, at: Date.now() });
         return;
+      }
+      case 'session.text.delta':
+      case 'session.reasoning.delta':
+      case 'session.text.ended':
+      case 'session.reasoning.ended': {
+        const kind = ev.type.startsWith('session.text') ? 'assistant' : 'reasoning';
+        const id = `${d.assistantMessageID}-${kind}-o${d.ordinal}`;
+        const prev = this.texts.get(id);
+        const text = ev.type.endsWith('.ended') ? d.text : `${prev?.text ?? ''}${d.delta ?? ''}`;
+        if (!text) return;
+        this.streamed.add(d.assistantMessageID);
+        const e: TranscriptEntry = { id, kind, text, at: prev?.at ?? Date.now() };
+        this.texts.set(id, e);
+        this.sink.put(e);
+        return;
+      }
+      case 'session.tool.input.started':
+        return this.putTool(d.id, { tool: d.name, status: 'pending', at: Date.now() });
+      case 'session.tool.called':
+        return this.putTool(d.id, { status: 'running', input: d.input });
+      case 'session.tool.success':
+        return this.putTool(d.id, { status: 'completed', output: toolText(d.content) });
+      case 'session.tool.failed':
+        return this.putTool(d.id, { status: 'error', error: d.error?.message ?? JSON.stringify(d.error ?? {}) });
+      case 'session.step.ended':
+        this.calls++;
+        return this.putStep(d.assistantMessageID, d.tokens, this.model, d.finish);
+      case 'session.step.failed':
+      case 'session.execution.failed':
+        if (d.error?.type === 'aborted') return;
+        return void this.sink.put({ id: `${d.assistantMessageID ?? 'session'}-error-${Date.now()}`, kind: 'error', text: `${d.error?.type ?? 'error'}: ${d.error?.message ?? ''}`.trim(), model: this.model, at: Date.now() });
+      case 'session.retry.scheduled':
+        return void this.sink.put({ id: `${d.assistantMessageID}-retry-${d.attempt}`, kind: 'error', text: `Model call failed, retrying (attempt ${d.attempt}): ${d.error?.message ?? ''}`.trim(), at: Date.now() });
+      case 'session.compaction.started':
+        return void this.sink.put({ id: `compaction-${Date.now()}`, kind: 'note', text: 'OpenCode compacted the conversation to fit the context window.', at: Date.now() });
     }
+  }
+
+  private putTool(callId: string | undefined, patch: Partial<TranscriptEntry>) {
+    if (!callId) return;
+    const prev = this.tools.get(callId);
+    const defined = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+    const e = { ...(prev ?? { id: `tool-${callId}`, kind: 'tool' as const, at: Date.now() }), ...defined } as ToolEntry;
+    if (e.input && typeof e.input === 'object' && !Object.keys(e.input).length) delete e.input;
+    this.tools.set(callId, e);
     this.sink.put(e);
+  }
+
+  private putStep(messageId: string, t: any, model: string | undefined, finish?: string) {
+    if (!t) return;
+    this.sink.put({ id: `${messageId}-step`, kind: 'step', model, text: finish, tokens: { input: t.input, output: t.output, reasoning: t.reasoning, cache_read: t.cache?.read, cache_write: t.cache?.write }, at: Date.now() });
   }
 }

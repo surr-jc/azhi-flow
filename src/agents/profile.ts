@@ -63,7 +63,7 @@ export interface OpencodeHarness {
   token_saving?: 'on' | 'off';
 }
 
-/** Built-in OpenCode tools a profile may allow (verified against OpenCode 1.18.34). */
+/** Built-in OpenCode tools a profile may allow (verified against OpenCode 2.6.7). */
 export const OPENCODE_READ_TOOLS = ['read', 'grep', 'glob', 'skill'];
 
 /** Problems with a profile's OpenCode section; `read` returns a package file's text, if it exists. */

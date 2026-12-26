@@ -29,7 +29,7 @@ import { startFakeGit } from '../src/testing/fake-git.js';
 import { startFakeGithub } from '../src/testing/fake-github.js';
 import { startFakeOpenAI, type FakeOpenAIRequest } from '../src/testing/fake-openai.js';
 import { startFakeSlack } from '../src/testing/fake-slack.js';
-import { opencodeBinary } from '../src/worker/capabilities.js';
+import { opencodeBinary } from '../src/worker/tools.js';
 import { startHarness, temporalAvailable, uploadDir, waitForRun } from '../test/helpers/harness.js';
 import { aggregate, scoreCase, totalCost, type Finding, type Label, type Score } from './eval/score.js';
 

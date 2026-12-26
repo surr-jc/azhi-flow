@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { AzhiError, ErrorClass } from '../lib/errors.js';
 import { newId } from '../lib/ids.js';
 import { alertSettings, computeAlerts, pendingApprovals, sendSlackAlert } from '../server/alerts.js';
-import { auditLog, canDecide, harnessSettings, nextSchedules, setScheduleEnabled, usageSummary, workflowSummaries, workflowVersions, workspaceOverview } from '../server/overview.js';
+import { auditLog, canDecide, nextSchedules, setScheduleEnabled, usageSummary, workflowSummaries, workflowVersions, workspaceOverview } from '../server/overview.js';
 import { WORKFLOW_CATEGORIES } from '../definition/category.js';
 import { getDataset } from '../knowledge/datasets.js';
 import { datasetAllows } from '../plan/run-plan.js';
@@ -166,23 +166,6 @@ export function registerMissionRoutes(app: FastifyInstance, ctx: AppContext) {
     // A higher limit may free slots for held runs at once.
     await ctx.pool.query(`NOTIFY azhi_outbox`);
     return concurrencySettings(ctx, p.workspaceId);
-  });
-
-  // The OpenCode SDK major for every OpenCode step in the workspace: reading needs any user; changing it needs admin and is audited.
-  app.get('/v1/settings/harness', async (req) => harnessSettings(ctx, user(req).workspaceId));
-
-  app.put('/v1/settings/harness', async (req) => {
-    const p = user(req);
-    requireRole(p, 'admin');
-    const b = z.object({ opencode_major: z.union([z.literal(1), z.literal(2)]).nullable() }).parse(req.body);
-    await ctx.pool.query(
-      b.opencode_major === null
-        ? `UPDATE workspaces SET settings = settings - 'harness' WHERE id=$1`
-        : `UPDATE workspaces SET settings = jsonb_set(settings, '{harness}', $2::jsonb) WHERE id=$1`,
-      b.opencode_major === null ? [p.workspaceId] : [p.workspaceId, JSON.stringify({ opencode_major: b.opencode_major })],
-    );
-    await audit(ctx, p.workspaceId, p.userId, 'settings.harness_changed', b);
-    return harnessSettings(ctx, p.workspaceId);
   });
 
   // Spend limits: reading needs any user; changing them needs admin and is audited.

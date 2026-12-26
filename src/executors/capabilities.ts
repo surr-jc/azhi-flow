@@ -41,10 +41,10 @@ export const EXECUTORS: Record<string, ExecutorDeclaration> = {
     },
     notes: ['Platform-owned tool loop: every tool call goes through the gateway', 'No ambient tools exist'],
   },
-  // Recorded from phase 0 spike 6 (OpenCode 1.18.34); see docs/phase-0-results.md.
+  // Checked by test/opencode.test.ts against a scripted Anthropic endpoint.
   opencode: {
     id: 'opencode',
-    version: '1.18.34',
+    version: '2.6.7',
     providers: ['anthropic', 'github-copilot', 'openai-chatgpt'],
     capabilities: {
       streaming: true,

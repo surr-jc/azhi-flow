@@ -6,7 +6,7 @@ export const INTERRUPT_GRACE_MS = 60_000;
 
 /**
  * fetch for the step's own OpenCode server (plain http on loopback; redirects are not followed). A turn is one request
- * that is answered only when the model has finished (`session.wait`, or `session.prompt` in OpenCode 1), and Node's
+ * that is answered only when the model has finished (`session.wait`), and Node's
  * fetch gives up on a response that has not started after 300 seconds, failing a step whose turn is merely long. This
  * has no time limit of its own: the step's deadline and cancellation bound a turn (`turnLimit`). Failures keep
  * fetch's shape, a TypeError 'fetch failed' with the network error as its cause.

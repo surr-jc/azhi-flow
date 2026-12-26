@@ -13,7 +13,7 @@ builds. `npx azhi setup` checks the machine for what OpenCode steps need.
 | `node` not recognized right after installing | The current window has the old PATH | Open a new PowerShell window |
 | Web UI asks for a token | The browser needs the local owner token | Open the link printed by `npx azhi open` |
 | Port 7410 (or 7400) already in use | An earlier `azhi up` is still running | `npx azhi down`, then start again, or pick `--port` |
-| `npm warn allow-scripts` for `@swc/core`, `esbuild`, `opencode-ai`, `protobufjs` | npm 11 no longer runs install scripts until approved | `npm approve-scripts --allow-scripts-pending`, review, then `npm install` again. Startup works without it |
+| `npm warn allow-scripts` for `@swc/core`, `esbuild`, `@opencode/cli`, `protobufjs` | npm 11 no longer runs install scripts until approved | `npm approve-scripts --allow-scripts-pending`, review, then `npm install` again. Startup works without it |
 | Server crashes on start with `ENOENT ... /app/examples` | Install predates the commit that put `examples/` in the Docker image | Update the repo and re-run `deploy/install.sh` to rebuild |
 | Database auth fails after reinstall | `deploy/.env` was deleted while the volume exists | The database keeps the password it was created with. Restore the original `deploy/.env` |
 | Docker Hub rate-limits the image pull | Anonymous pull limits | `AZHI_NODE_IMAGE=mirror.gcr.io/library/node:22-bookworm-slim deploy/install.sh` |

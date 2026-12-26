@@ -68,18 +68,20 @@ if (!args.has('--skip-install')) {
   step('install production dependencies');
   run('npm', ['ci', '--omit=dev'], out);
 
-  // opencode-ai's install step copies the platform's program to opencode-ai/bin/opencode.exe, which is
-  // the only path Azhi runs (src/worker/capabilities.ts). The platform packages it came from, including
-  // the baseline (no AVX2) variant, are unused copies of about 200 MB each.
+  // Azhi runs the program in OpenCode's platform package (src/worker/tools.ts). The copy the cli's install step
+  // makes and the baseline (no AVX2) variant are unused copies of about 250 MB each.
   const modules = join(out, 'node_modules');
-  if (existsSync(join(modules, 'opencode-ai', 'bin', 'opencode.exe'))) {
-    step('prune unused OpenCode platform packages');
-    for (const name of readdirSync(modules)) {
-      if (/^opencode-(darwin|linux|windows)-/.test(name)) {
-        rmSync(join(modules, name), { recursive: true, force: true });
-        console.log(`  removed ${name}`);
+  const opencode = join(modules, '@opencode');
+  if (existsSync(opencode)) {
+    step('prune unused OpenCode programs');
+    const names = readdirSync(opencode);
+    for (const name of names) {
+      if (name.endsWith('-baseline') && names.includes(name.slice(0, -'-baseline'.length))) {
+        rmSync(join(opencode, name), { recursive: true, force: true });
+        console.log(`  removed @opencode/${name}`);
       }
     }
+    if (names.some((n) => n.startsWith('cli-'))) rmSync(join(opencode, 'cli', 'bin'), { recursive: true, force: true });
   }
 
   // The Windows installer writes every file one by one (and the virus scanner reads each), so the file

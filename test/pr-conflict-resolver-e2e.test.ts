@@ -7,7 +7,7 @@ import type { FakeStep } from '../src/testing/fake-anthropic.js';
 import { startFakeGit } from '../src/testing/fake-git.js';
 import { startFakeGithub } from '../src/testing/fake-github.js';
 import { startFakeOpenAI, type FakeOpenAIRequest as FakeRequest } from '../src/testing/fake-openai.js';
-import { opencodeBinary } from '../src/worker/capabilities.js';
+import { opencodeBinary } from '../src/worker/tools.js';
 import { startHarness, temporalAvailable, uploadDir, type Harness } from './helpers/harness.js';
 
 /**

@@ -15,7 +15,7 @@ WORKDIR /app
 ENV NODE_ENV=production AZHI_HOST=0.0.0.0 AZHI_DATA_DIR=/data
 COPY package.json package-lock.json ./
 # The server never runs OpenCode (workers do), so its optional binary is left out of the image.
-RUN npm ci --omit=dev --ignore-scripts=false && rm -rf node_modules/opencode-ai node_modules/opencode-linux-* && npm cache clean --force
+RUN npm ci --omit=dev --ignore-scripts=false && rm -rf node_modules/@opencode/cli node_modules/@opencode/cli-* && npm cache clean --force
 COPY bin ./bin
 COPY src ./src
 COPY --from=web /build/src/web/dist ./src/web/dist

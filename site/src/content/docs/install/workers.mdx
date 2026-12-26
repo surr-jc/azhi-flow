@@ -1,6 +1,6 @@
 ---
 title: Workers and OpenCode tools
-description: What a worker host needs, how to install ripgrep, and the optional token-saving, DCP and OpenCode 2 settings.
+description: What a worker host needs, how to install ripgrep, and the optional token-saving and DCP settings.
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -80,11 +80,11 @@ OpenCode plugin into the tools folder (about 180 MB). It is AGPL-3.0-or-later, s
 Check quality and cost before turning DCP on for a workflow.
 </Aside>
 
-## Optional: OpenCode 2 (preview)
+## OpenCode version
 
-Off by default. A worker started with `AZHI_OPENCODE_MAJOR=2` runs OpenCode steps on OpenCode 2 through its own
-adapter. `npx azhi setup --opencode2` installs the pinned `@opencode/cli` into the tools folder (about 250 MB), or
-set `AZHI_OPENCODE2_BIN`. It is not yet checked with real Copilot or ChatGPT accounts.
+Steps run on OpenCode 2, which `npm ci` installs at a pinned version. Set `AZHI_OPENCODE_BIN` to use another
+OpenCode 2 program. A worker that has only OpenCode 1.x counts as having no OpenCode. It is not yet checked with real
+Copilot or ChatGPT accounts.
 
 ## Concurrency
 

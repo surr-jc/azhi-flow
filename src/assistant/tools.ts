@@ -19,7 +19,7 @@ import { listAssets } from '../server/assets.js';
 import { loadCatalog } from '../server/catalog.js';
 import type { AppContext } from '../server/context.js';
 import { listMcpConnections } from '../server/mcp.js';
-import { auditLog, canDecide, harnessSettings, nextSchedules, setScheduleEnabled, usageSummary, workflowSummaries, workflowVersions, workspaceOverview } from '../server/overview.js';
+import { auditLog, canDecide, nextSchedules, setScheduleEnabled, usageSummary, workflowSummaries, workflowVersions, workspaceOverview } from '../server/overview.js';
 import { concurrencySettings } from '../server/repo-slots.js';
 import { getRunDetail, listRuns, requestCancel, runEvents } from '../server/runs.js';
 import { startRun } from '../server/start-run.js';
@@ -299,13 +299,13 @@ export const TOOLS: AssistantTool[] = [
   },
   {
     name: 'get_settings',
-    description: 'Workspace settings: runs per repository (concurrency), the OpenCode version agent steps use and what workers have, and spend budgets with their status.',
+    description: 'Workspace settings: runs per repository (concurrency), and spend budgets with their status.',
     input_schema: obj({}),
     role: 'viewer',
     effect: 'read',
     async run(d, p) {
-      const [concurrency, harness, budgets] = await Promise.all([concurrencySettings(d.ctx, p.workspaceId), harnessSettings(d.ctx, p.workspaceId), budgetStatus(d.ctx, p.workspaceId)]);
-      return { concurrency: { ...concurrency, server_default: d.ctx.settings.maxRunsPerRepo }, harness, budgets };
+      const [concurrency, budgets] = await Promise.all([concurrencySettings(d.ctx, p.workspaceId), budgetStatus(d.ctx, p.workspaceId)]);
+      return { concurrency: { ...concurrency, server_default: d.ctx.settings.maxRunsPerRepo }, budgets };
     },
   },
   {

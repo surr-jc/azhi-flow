@@ -1,17 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dcpPlugin, opencode2Binary, ripgrepBinary, ripgrepVersion } from './tools.js';
+import { dcpPlugin, opencodeBinary, ripgrepBinary, ripgrepVersion } from './tools.js';
 
 export interface WorkerCapabilities {
   platform: NodeJS.Platform;
   arch: string;
-  runtimes: { python?: { version: string; via: 'uv' | 'python3' | 'python' | 'py' }; bun?: { version: string }; opencode?: { version: string; path: string; major?: 1 | 2 }; ripgrep?: { version: string; path: string }; dcp?: { version: string; path: string; dir?: string }; 'claude-agent-sdk'?: { version: string }; codex?: { version: string; path: string }; git?: { version: string } };
+  runtimes: { python?: { version: string; via: 'uv' | 'python3' | 'python' | 'py' }; bun?: { version: string }; opencode?: { version: string; path: string }; ripgrep?: { version: string; path: string }; dcp?: { version: string; path: string; dir?: string }; 'claude-agent-sdk'?: { version: string }; codex?: { version: string; path: string }; git?: { version: string } };
   limits: { memory: boolean; time: boolean };
   executors: string[];
-  /** Every OpenCode major this worker has installed; `runtimes.opencode` is the one it uses unless a workspace picks another. */
-  opencodeMajors?: { 1?: { version: string; path: string }; 2?: { version: string; path: string } };
   /** Behaviours this worker build has that a step can require (a worker without the field predates them all). */
   features?: WorkerFeature[];
 }
@@ -21,8 +18,9 @@ export interface WorkerCapabilities {
  * `workspace_merge`: a workspace can merge a second ref into the checked-out one (`workspace.merge_ref`).
  * `workspace_local`: a workspace can be a git worktree of a local folder (`workspace.local`). Only a worker
  * started with local folders allowed has it; it is never on by default.
+ * `opencode_2`: the worker has OpenCode 2. Workers from before 1.x was removed may have only 1.x.
  */
-export type WorkerFeature = 'workspace_continuation' | 'workspace_merge' | 'workspace_local' | 'opencode_1' | 'opencode_2';
+export type WorkerFeature = 'workspace_continuation' | 'workspace_merge' | 'workspace_local' | 'opencode_2';
 export const WORKER_FEATURES: WorkerFeature[] = ['workspace_continuation', 'workspace_merge'];
 
 function tryRun(cmd: string, args: string[]): string | undefined {
@@ -54,21 +52,10 @@ export function detectCapabilities(pythonVersion = process.env.AZHI_PYTHON_VERSI
   const bun = tryRun('bun', ['--version']);
   // Agent steps with a workspace clone with git.
   const git = tryRun('git', ['--version'])?.replace(/^git version\s+/, '');
-  // Both OpenCode majors are advertised when installed; the workspace setting picks one per step. AZHI_OPENCODE_MAJOR=2
-  // makes OpenCode 2 this worker's own default (used when the workspace has not chosen); anything else keeps the pinned 1.x.
-  const probe = (path: string | undefined) => {
-    const version = path ? opencodeVersion(tryRun(path, ['--version'])) : undefined;
-    return path && version ? { version, path } : undefined;
-  };
-  const v1 = probe(opencodeBinary());
-  const v2 = probe(opencode2Binary());
-  const majors: NonNullable<WorkerCapabilities['opencodeMajors']> = { ...(v1 ? { 1: v1 } : {}), ...(v2 ? { 2: v2 } : {}) };
-  const major: 1 | 2 = process.env.AZHI_OPENCODE_MAJOR === '2' ? 2 : 1;
-  // A worker with only the other major still serves it, so a workspace that chose that major can reach the worker.
-  const defaultMajor: 1 | 2 = majors[major] ? major : major === 2 ? 1 : 2;
-  const chosen = majors[defaultMajor];
-  const oc = chosen?.version;
-  const ocPath = chosen?.path;
+  const ocPath = opencodeBinary();
+  const ocVersion = ocPath ? opencodeVersion(tryRun(ocPath, ['--version'])) : undefined;
+  // Only OpenCode 2 works with the adapter; an older program (say, from AZHI_OPENCODE_BIN) counts as missing.
+  const oc = ocVersion?.startsWith('2.') ? ocVersion : undefined;
   const rgPath = oc ? ripgrepBinary() : undefined;
   const rg = rgPath ? ripgrepVersion(rgPath) : undefined;
   const dcp = oc ? dcpPlugin() : undefined;
@@ -82,7 +69,7 @@ export function detectCapabilities(pythonVersion = process.env.AZHI_PYTHON_VERSI
     runtimes: {
       ...(python ? { python } : {}),
       ...(bun ? { bun: { version: bun } } : {}),
-      ...(oc && ocPath ? { opencode: { version: oc, path: ocPath, ...(defaultMajor === 2 ? { major: defaultMajor } : {}) } } : {}),
+      ...(oc && ocPath ? { opencode: { version: oc, path: ocPath } } : {}),
       ...(rg && rgPath ? { ripgrep: { version: rg, path: rgPath } } : {}),
       ...(dcp ? { dcp } : {}),
       ...(sdk ? { 'claude-agent-sdk': { version: sdk } } : {}),
@@ -90,34 +77,14 @@ export function detectCapabilities(pythonVersion = process.env.AZHI_PYTHON_VERSI
       ...(git ? { git: { version: git } } : {}),
     },
     limits: { memory: process.platform === 'linux' && Boolean(tryRun('prlimit', ['--version'])), time: true },
-    ...(Object.keys(majors).length ? { opencodeMajors: majors } : {}),
     executors: ['script', ...(oc ? ['opencode'] : []), ...(sdk ? ['claude-agent-sdk'] : []), ...(codex ? ['codex'] : [])],
-    features: [...WORKER_FEATURES, ...(majors[1] ? ['opencode_1' as const] : []), ...(majors[2] ? ['opencode_2' as const] : [])],
+    features: [...WORKER_FEATURES, ...(oc ? ['opencode_2' as const] : [])],
   };
 }
 
-/** The version from `opencode --version`: 1.x prints `1.18.34`, 2.x prints `opencode v2.1.4`. */
+/** The version from `opencode --version`, which prints `opencode v2.6.7` (1.x printed the bare number). */
 export function opencodeVersion(out: string | undefined): string | undefined {
   return out ? (/(\d+\.\d+\.\d+\S*)/.exec(out)?.[1] ?? out) : undefined;
-}
-
-/**
- * AZHI_OPENCODE_BIN, the pinned copy in node_modules, or `opencode` on PATH. The pinned copy is the program
- * itself: npm's install step puts the platform's binary at opencode-ai/bin/opencode.exe (that name on every OS).
- * On Windows the program is preferred over npm's opencode.cmd wrapper, which Node cannot start without a shell.
- */
-export function opencodeBinary(): string | undefined {
-  if (process.env.AZHI_OPENCODE_BIN) return process.env.AZHI_OPENCODE_BIN;
-  const pinned = fileURLToPath(new URL('../../node_modules/opencode-ai/bin/opencode.exe', import.meta.url));
-  if (existsSync(pinned)) return pinned;
-  const win = process.platform === 'win32';
-  const found = (tryRun(win ? 'where' : 'which', ['opencode']) ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  if (!win) return found[0];
-  const shimTarget = (p: string) => {
-    const exe = join(dirname(p), 'node_modules', 'opencode-ai', 'bin', 'opencode.exe');
-    return /\.cmd$/i.test(p) && existsSync(exe) ? exe : undefined;
-  };
-  return found.find((p) => /\.exe$/i.test(p)) ?? found.map(shimTarget).find(Boolean) ?? found[0];
 }
 
 /**

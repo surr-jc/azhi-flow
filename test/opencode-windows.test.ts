@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { EXECUTORS } from '../src/executors/capabilities.js';
 import { windowsSystemEnv } from '../src/lib/process.js';
-import { opencodeBinary } from '../src/worker/capabilities.js';
+import { opencodeBinary } from '../src/worker/tools.js';
 import { MCP_LAUNCHER, OPENCODE_PRIVATE_ENV, writeOpencodeSetup } from '../src/worker/opencode-setup.js';
 
 /**
@@ -21,8 +21,8 @@ describe('OpenCode on native Windows', () => {
   it('finds the pinned OpenCode program itself, not the npm wrapper', () => {
     const bin = opencodeBinary();
     if (!bin || process.env.AZHI_OPENCODE_BIN) return;
-    expect(bin).toMatch(/node_modules[\\/]opencode-ai[\\/]bin[\\/]opencode\.exe$/);
-    expect(execFileSync(bin, ['--version'], { encoding: 'utf8' }).trim()).toMatch(/^\d+\.\d+\.\d+/);
+    expect(bin).toMatch(/node_modules[\\/]@opencode[\\/]cli[^\\/]*[\\/]bin[\\/]opencode(\.exe)?$/);
+    expect(execFileSync(bin, ['--version'], { encoding: 'utf8' }).trim()).toMatch(/^opencode v2\.\d+\.\d+/);
   });
 
   it('keeps the system variables a Windows program needs, only on Windows', () => {

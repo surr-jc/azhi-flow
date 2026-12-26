@@ -112,7 +112,7 @@ on the next start.
 - `limits.memory_mb` is Linux-only; workflows that set it are refused on Windows with a clear reason.
 - OpenCode steps also run on native Windows, but this is new and **not yet checked by a live run**. Add ripgrep
   with `winget install BurntSushi.ripgrep.MSVC`, open a new window, then run `npx azhi setup`.
-- If npm 11 prints `npm warn allow-scripts` for `@swc/core`, `esbuild`, `opencode-ai` or `protobufjs`, startup works
+- If npm 11 prints `npm warn allow-scripts` for `@swc/core`, `esbuild`, `@opencode/cli` or `protobufjs`, startup works
   without them, but they may affect OpenCode steps. Run `npm approve-scripts --allow-scripts-pending`, review,
   then `npm install` again.
 

@@ -90,28 +90,23 @@ describe('token saving', () => {
           `    if (dirname(cur) === cur) return {};`,
           `  }`,
           `};`,
-          `export default { id: 'opencode-dcp', server: async (ctx) => ({ project: project(ctx.directory), ctx }), setup: async (ctx) => ({ project: project(ctx.location.directory), ctx }) };`,
+          `export default { id: 'opencode-dcp', setup: async (ctx) => ({ project: project(ctx.location.directory), ctx }) };`,
         ].join('\n'),
       );
       const plain = (await import(pathToFileURL(fake).href)).default;
-      expect((await plain.server({ directory: checkout })).project).toMatchObject({ commands: { enabled: true } });
+      expect((await plain.setup({ location: { directory: checkout } })).project).toMatchObject({ commands: { enabled: true } });
 
       const wrapper = writeDcpWrapper(join(root, 'step'), { path: fake });
       expect(JSON.parse(readFileSync(join(wrapper.dir, 'package.json'), 'utf8')).main).toBe('server.js');
       const dcp = (await import(pathToFileURL(wrapper.path).href)).default;
       expect(dcp.id).toBe('opencode-dcp');
       const client = {};
-      // OpenCode 1.x: the server plugin gets the step's folder instead of the checkout; the rest of ctx is passed through.
-      const v1 = await dcp.server({ directory: checkout, client });
-      expect(v1.project).toEqual({});
-      expect(v1.ctx.client).toBe(client);
-      expect(v1.ctx.directory.startsWith(join(root, 'step'))).toBe(true);
-      expect(existsSync(join(v1.ctx.directory, '.opencode', 'dcp.json'))).toBe(false);
-      // OpenCode 2: setup's location.
+      // The plugin's setup gets the step's folder instead of the checkout; the rest of ctx is passed through.
       const v2 = await dcp.setup({ location: { directory: checkout }, rpc: client });
       expect(v2.project).toEqual({});
       expect(v2.ctx.rpc).toBe(client);
-      expect(v2.ctx.location.directory).toBe(v1.ctx.directory);
+      expect(v2.ctx.location.directory.startsWith(join(root, 'step'))).toBe(true);
+      expect(existsSync(join(v2.ctx.location.directory, '.opencode', 'dcp.json'))).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

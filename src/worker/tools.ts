@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /** Where Azhi keeps tools it provisions itself: AZHI_TOOLS_DIR, else ~/.azhi/tools (set it to another drive on a small disk). */
 export function toolsDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -72,8 +72,8 @@ export function dcpDir(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 /**
- * The installed plugin when it is the pinned version: its entry file (OpenCode 1.x loads that) and its package folder
- * (OpenCode 2 loads only a folder, and DCP's package carries its own OpenCode 2 build).
+ * The installed plugin when it is the pinned version: its entry file, which the step's wrapper imports, and its package
+ * folder.
  */
 export function dcpPlugin(env: NodeJS.ProcessEnv = process.env): { version: string; path: string; dir: string } | undefined {
   const root = join(dcpDir(env), 'node_modules', ...DCP_PACKAGE.split('/'));
@@ -93,34 +93,18 @@ export function installDcp(env: NodeJS.ProcessEnv = process.env): void {
 }
 
 /**
- * OpenCode 2 (npm @opencode/cli), used when a worker sets AZHI_OPENCODE_MAJOR=2. Not an npm dependency of Azhi (each
- * platform binary is about 250 MB): `azhi setup --opencode2` installs this exact version into the tools folder.
+ * OpenCode's program: AZHI_OPENCODE_BIN, the pinned @opencode/cli in node_modules (an optional dependency), or
+ * `opencode2` on PATH (the package's second command name). npm may install without scripts, so the program is taken from
+ * the platform package next to the cli; the baseline build is the fallback for CPUs without AVX2 (AZHI_OPENCODE_BIN picks
+ * one by hand). `cli/bin` comes last: without the postinstall it is a 229-byte placeholder script, not a program.
  */
-export const OPENCODE2_PACKAGE = '@opencode/cli';
-export const OPENCODE2_VERSION = '2.2.5';
-
-export function opencode2Dir(env: NodeJS.ProcessEnv = process.env): string {
-  return join(toolsDir(env), 'opencode2');
-}
-
-/**
- * AZHI_OPENCODE2_BIN, the copy in the tools folder, or `opencode2` on PATH (the package's second command name).
- * The install runs without scripts, so the program is taken from the platform package npm put next to it; the
- * baseline build is the fallback for CPUs without AVX2 (AZHI_OPENCODE2_BIN picks one by hand). `cli/bin` comes last:
- * without the postinstall it is a 229-byte placeholder script, not a program.
- */
-export function opencode2Binary(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, arch: string = process.arch): string | undefined {
-  if (env.AZHI_OPENCODE2_BIN) return env.AZHI_OPENCODE2_BIN;
+export function opencodeBinary(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, arch: string = process.arch, nodeModules: string = fileURLToPath(new URL('../../node_modules', import.meta.url))): string | undefined {
+  if (env.AZHI_OPENCODE_BIN) return env.AZHI_OPENCODE_BIN;
   const os = platform === 'win32' ? 'windows' : platform;
   const exe = platform === 'win32' ? 'opencode.exe' : 'opencode';
-  const modules = join(opencode2Dir(env), 'node_modules', '@opencode');
-  const candidates = [...['', '-musl', '-baseline', '-baseline-musl'].map((v) => join(modules, `cli-${os}-${arch}${v}`, 'bin', exe)), join(modules, 'cli', 'bin', exe)];
+  const modules = join(nodeModules, '@opencode');
+  const candidates = [...['', '-musl', '-baseline', '-baseline-musl'].map((v) => join(modules, `cli-${os}-${arch}${v}`, 'bin', exe)), join(modules, 'cli', 'bin', 'opencode.exe')];
   return candidates.find((p) => existsSync(p)) ?? which('opencode2', env);
-}
-
-export function installOpencode2(env: NodeJS.ProcessEnv = process.env): void {
-  // Scripts off, like DCP: the platform binary arrives as an optional dependency, so nothing needs to run at install.
-  execFileSync('npm', ['install', '--prefix', opencode2Dir(env), `${OPENCODE2_PACKAGE}@${OPENCODE2_VERSION}`, '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel=error'], { stdio: 'inherit', shell: process.platform === 'win32', timeout: 900_000 });
 }
 
 /**
@@ -194,13 +178,13 @@ export function dcpConfig(env: NodeJS.ProcessEnv = process.env) {
  * So a step loads DCP through this wrapper, which hands DCP a folder of the step's own: its empty `.opencode` ends
  * DCP's search there, before the checkout or any parent folder. DCP uses the directory only to find its config and
  * prompts, and to shorten paths in its slash commands, which are off.
- * OpenCode 1.x loads the wrapper's file (`path`), OpenCode 2 its package folder (`dir`).
+ * OpenCode loads the wrapper's package folder (`dir`); `path` is the file in it.
  */
 export function writeDcpWrapper(root: string, dcp: { path: string }): { path: string; dir: string } {
   const dir = join(root, 'dcp-plugin');
   const directory = join(dir, 'directory');
   mkdirSync(join(directory, '.opencode'), { recursive: true });
-  // OpenCode 2 loads a plugin folder's `server.js` (DCP's own package has one), so the wrapper is that file.
+  // OpenCode loads a plugin folder's `server.js` (DCP's own package has one), so the wrapper is that file.
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'azhi-dcp', private: true, type: 'module', main: 'server.js', exports: { '.': './server.js', './server': './server.js' } }));
   writeFileSync(
     join(dir, 'server.js'),
@@ -208,10 +192,8 @@ export function writeDcpWrapper(root: string, dcp: { path: string }): { path: st
       `import dcp from ${JSON.stringify(pathToFileURL(dcp.path).href)};`,
       `const directory = ${JSON.stringify(directory)};`,
       `const swap = (ctx, key, value) => new Proxy(ctx, { get: (target, k) => (k === key ? value : Reflect.get(target, k)) });`,
-      `// OpenCode 1.x hands the server plugin ctx.directory; OpenCode 2 hands setup ctx.location.directory.`,
       `export default {`,
       `  ...dcp,`,
-      `  server: (ctx, ...rest) => dcp.server(swap(ctx, 'directory', directory), ...rest),`,
       `  setup: (ctx, ...rest) => dcp.setup(swap(ctx, 'location', { ...ctx.location, directory }), ...rest),`,
       `};`,
       '',

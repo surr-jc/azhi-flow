@@ -15,7 +15,7 @@ import { createServer } from 'node:http';
 import { startFakeGit } from '../src/testing/fake-git.js';
 import { startFakeGithub } from '../src/testing/fake-github.js';
 import { startFakeSlack } from '../src/testing/fake-slack.js';
-import { opencodeBinary } from '../src/worker/capabilities.js';
+import { opencodeBinary } from '../src/worker/tools.js';
 import { ApiClient } from '../src/worker/api-client.js';
 import { copilotAuth } from '../src/worker/harness-activity.js';
 import { gitHostFor, withGitHost } from '../src/api/examples.js';

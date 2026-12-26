@@ -11,7 +11,7 @@ Recorded 2026-10-04 on a 4 CPU / 15 GiB Linux 6.18 cloud container, Temporal dev
 | 3 | Interpreter versioning | `npx tsx spikes/03-versioning.ts` | **Pass.** In-flight run stayed on build v1 while a new run started on v2; agent loop ran 45 turns as 45 Activities over 5 executions via continue-as-new; history length stayed at 33 events. |
 | 4 | CEL in TypeScript | `npx tsx spikes/04-cel.ts` | **Pass.** One environment builder serves compile-time `check()` and runtime `evaluate()`; schema-typed variables catch field typos; `now` pinned from the run snapshot is replay-safe. |
 | 5 | Slack as write-dedupable | `npx tsx spikes/05-slack-dedupe.ts` | **Pass against the fake Slack API only.** Post carries the action ID in message metadata; `conversations.history` with `include_all_metadata` finds it. Needs one run against a real workspace (`SLACK_BOT_TOKEN`, `SLACK_CHANNEL`). |
-| 6 | OpenCode headless | `npx tsx spikes/06-opencode.ts` | **Partial.** `opencode serve` starts headless and connects the gateway as a local MCP server. Deny rules restrict built-in tools but several (`question`, `websearch`, `skill`, `apply_patch`) need explicit rules, and OpenCode auto-allows skill directories under the user's home. Usage, structured output and cancellation need a model provider key. |
+| 6 | OpenCode headless | `spikes/06-opencode.ts` (OpenCode 1.x; removed with it) | **Partial.** `opencode serve` starts headless and connects the gateway as a local MCP server. Deny rules restrict built-in tools but several (`question`, `websearch`, `skill`, `apply_patch`) need explicit rules, and OpenCode auto-allows skill directories under the user's home. Usage, structured output and cancellation need a model provider key. |
 
 ## Recovery ledger paths (spike 2)
 

@@ -53,10 +53,10 @@ describe('worker feature gating', () => {
     expect(sel.online).toBe(4);
   });
 
-  it('a workspace that chose OpenCode 2 is only given workers that have it, and the others say how to get it', async () => {
+  it('an OpenCode step is only given workers that have OpenCode 2, and the others say what to do', async () => {
     const sel = await gatewayActivities(ctx).checkWorkers(WS, 'sha256:x', 'opencode', ['opencode_2']);
     expect(sel.accepted.map((w) => w.id)).toEqual(['two']);
-    expect(sel.refused.map((r) => r.reason)).toEqual(Array(3).fill('no OpenCode 2.x on this worker; run azhi setup --opencode2'));
+    expect(sel.refused.map((r) => r.reason)).toEqual(Array(3).fill('no OpenCode 2 on this worker; upgrade it'));
   });
 
   it('still refuses a worker without the runtime first', async () => {

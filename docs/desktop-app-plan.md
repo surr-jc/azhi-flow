@@ -63,9 +63,9 @@ missing tools it lists what the worker did not find (Git, Python or uv, Bun) wit
   `desktop/scripts/after-pack.cjs` copies the backend's modules in. This is easy to miss: if the package sits inside a
   source checkout, Node finds the checkout's `node_modules` and the app appears to work. Test a package from outside the
   repository.
-- **Size.** The staged backend is about 1.2 GB before pruning, 825 MB after: `opencode-ai` leaves a copy of its binary at
-  `opencode-ai/bin/opencode.exe` (the only path Azhi runs), so the build removes the two platform packages it came from
-  (about 200 MB each). The rest is the Claude Agent SDK's native runtime (238 MB), Temporal's native bridge (145 MB),
+- **Size.** The staged backend is about 1.2 GB before pruning, 825 MB after: OpenCode came as three copies of
+  its program, so the build keeps only the one Azhi runs (since the move to `@opencode/cli`, the platform package's; about
+  250 MB each). The rest is the Claude Agent SDK's native runtime (238 MB), Temporal's native bridge (145 MB),
   OpenCode (202 MB) and the Temporal CLI (160 MB, outside `node_modules`). Installer sizes are in the release notes.
 - **Start-up** takes 40 to 60 seconds on a cold first launch on the development machine (Temporal dev server, database
   migrations, worker registration); the window shows a "starting" page meanwhile.

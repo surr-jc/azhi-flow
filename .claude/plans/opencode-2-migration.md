@@ -213,3 +213,13 @@ Anthropic endpoint (config, spawn, `serverUrl`, client calls, the real transcrip
 - 1.19.5 vs 1.18.34: SDK types are additive (`reasoning_options`); every `OPENCODE_*` variable and config key azhi sets is still accepted;
   1.19.x stops installing updates automatically and ends session sharing (azhi sets `autoupdate: false`, `share: 'disabled'`).
 - Not re-run: the Temporal-backed conformance suite (`test/opencode.test.ts`, also with `AZHI_OPENCODE_MAJOR=2`).
+
+**OpenCode 1.x removed, 2.x moved to 2.6.7 (2026-12-26):** the 1.x adapter, `@opencode-ai/sdk`, `opencode-ai`, the version setting and
+`AZHI_OPENCODE_MAJOR` are gone. `@opencode/cli` 2.6.7 is an optional npm dependency, next to `@opencode/client` 2.6.7. The adapter is now
+`src/worker/harness-opencode.ts`; the sections above keep the old names.
+- 2.6.7 vs 2.2.5: no client call azhi makes was removed (the breaking changes are in schedules, GUI plugins, desktop and the web UI).
+- Claude models over 432k context are now capped at 432,000 tokens; azhi declares 200,000 for Anthropic models, so nothing changes there.
+- `TOOLS_SETTLE_MS` stays; the race after `connected` was not measured again on 2.6.7.
+- Still open: real Anthropic, Copilot and ChatGPT runs, and a Linux worker run.
+- For Copilot models declared in the config (a custom endpoint, `AZHI_COPILOT_API_URL`), 2.6.7 always calls `/responses`, where 1.x called
+  `/chat/completions` for most models. `copilotPackage` sets each model's `package` by OpenCode's own fallback rule.

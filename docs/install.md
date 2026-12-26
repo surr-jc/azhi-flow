@@ -142,9 +142,7 @@ happens when the model calls DCP's `compress` tool, so that tool is allowed for 
 from Azhi: DCP would also read a `.opencode/dcp.json` (and prompt overrides) from the step's folder and the folders
 above it, which for a workspace step is the checked-out repository, so the step hands DCP a folder of its own
 instead and a repository cannot change how DCP runs. Check quality and cost
-before turning it on for a workflow. See the plan in the project files for what else was considered. The same
-DCP 3.2.0 install works with OpenCode 2 (below): its package carries an OpenCode 2 build, which 2.x loads from
-the package folder.
+before turning it on for a workflow. See the plan in the project files for what else was considered.
 
 DCP prunes only OpenCode's own tool output (reads, searches, skills, a profile's MCP tools). It never prunes the
 Azhi gateway tools (`azhi_*`, `submit_output` included): their results carry the excerpt ids the model cites and
@@ -155,16 +153,13 @@ token count (`30000`) or a share of the model's context window (`40%`). Lower li
 steps; a step's Agent activity says when DCP is on, its limits, and each time it compressed. `azhi setup` shows
 the limits a worker will use and flags a bad value, which would otherwise fail OpenCode steps that load DCP.
 
-**OpenCode 2 (preview, off by default).** A worker started with `AZHI_OPENCODE_MAJOR=2` runs OpenCode steps on
-OpenCode 2 instead of the pinned 1.x, through its own adapter. An admin can instead choose the version for every
-workflow in the workspace on the Workers page (OpenCode SDK); a worker advertises each major it has installed, and
-steps wait for a worker that has the chosen one. Left on "Worker default", `AZHI_OPENCODE_MAJOR` decides. `npx azhi setup --opencode2` installs the pinned
-`@opencode/cli` into the tools folder (about 250 MB; it is not an npm dependency of Azhi), or set
-`AZHI_OPENCODE2_BIN`. Steps keep the same isolation, gateway bridge, profile harness, write mode and token saving.
-Differences: Copilot and ChatGPT sign-ins go in through OpenCode 2's credential API and sit in the step's own
-database (inside the step folder, deleted afterwards) instead of only in memory, and each turn is capped by
-OpenCode 2's agent steps because 2.x has no repeated-call guard. Not yet checked with real Copilot or ChatGPT
-accounts; `.claude/plans/opencode-2-migration.md` lists what was verified.
+**OpenCode version.** Steps run on OpenCode 2, which `npm ci` installs at a pinned version (`@opencode/cli`, about
+250 MB); set `AZHI_OPENCODE_BIN` to use another OpenCode 2 program. OpenCode 1.x is no longer supported: a worker that
+has only 1.x counts as having no OpenCode, and `AZHI_OPENCODE_MAJOR`, `AZHI_OPENCODE2_BIN` and
+`azhi setup --opencode2` are gone. Upgrade the server and its workers together. Copilot and ChatGPT sign-ins go in
+through OpenCode's credential API and sit in the step's own database, inside the step folder that is deleted
+afterwards. Not yet checked with real Copilot or ChatGPT accounts; `.claude/plans/opencode-2-migration.md` lists what
+was verified.
 
 ## Checking the install
 

@@ -5,10 +5,7 @@ import { isClaudePlanToken } from '../src/executors/capabilities.js';
 import { resolveSecret } from '../src/server/secrets.js';
 import { signRunToken } from '../src/security/tokens.js';
 import { ApiClient } from '../src/worker/api-client.js';
-import { keepRenewedSignIn } from '../src/worker/harness-activity.js';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { keepRenewedSignIn } from '../src/worker/harness-opencode.js';
 import { startHarness, temporalAvailable, type Harness } from './helpers/harness.js';
 
 const jwt = (claims: Record<string, unknown>) => `h.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.s`;
@@ -154,13 +151,12 @@ describe.skipIf(!up)('ChatGPT plan sign-in', () => {
 
   it('keeps a sign-in OpenCode renewed during a long step, and only a newer one for the same account', async () => {
     const stored = chatgptAuth((await resolveSecret(h.server.ctx, ws, 'openai-chatgpt-auth'))!.value)!;
-    const home = mkdtempSync(join(tmpdir(), 'azhi-cg-home-'));
+    // OpenCode's credential store, as its client lists it.
+    const opencode = (a: { refresh: string; access: string; expires: number }) => ({ credential: { list: async () => [{ integrationID: 'openai', active: true, value: { type: 'oauth', refresh: a.refresh, access: a.access, expires: a.expires, metadata: { accountID: 'acct_123' } } }] } }) as never;
     // No renewal in the step: nothing is sent.
-    await keepRenewedSignIn(runApi(['openai-chatgpt-auth']), 'openai-chatgpt-auth', home, stored);
-    mkdirSync(join(home, '.local/share/opencode'), { recursive: true });
+    await keepRenewedSignIn(runApi(['openai-chatgpt-auth']), 'openai-chatgpt-auth', opencode(stored), stored);
     const renewed = { ...stored, refresh: 'rt_opencode', access: 'at_opencode', expires: stored.expires + 1000 };
-    writeFileSync(join(home, '.local/share/opencode/auth.json'), JSON.stringify({ openai: renewed }));
-    await keepRenewedSignIn(runApi(['openai-chatgpt-auth']), 'openai-chatgpt-auth', home, stored);
+    await keepRenewedSignIn(runApi(['openai-chatgpt-auth']), 'openai-chatgpt-auth', opencode(renewed), stored);
     expect(chatgptAuth((await resolveSecret(h.server.ctx, ws, 'openai-chatgpt-auth'))!.value)).toEqual(renewed);
     // Older, another account, or a credential the token may not touch: refused.
     expect((await runApi(['openai-chatgpt-auth']).post<any>('/v1/gateway/credentials/openai-chatgpt-auth/renewed', { value: JSON.stringify({ openai: { ...renewed, refresh: 'rt_old', expires: 1 } }) })).kept).toBe(false);
