@@ -676,6 +676,23 @@ export function buildApi({ ctx, temporal, interpreterBuild, logger = false, log 
     return { ok: true };
   });
 
+  // Forgets an offline worker. Run history keeps its worker id; a worker started again with that id registers again.
+  app.delete('/v1/workers/:id', async (req) => {
+    const p = user(req);
+    requireRole(p, 'admin');
+    const { id } = req.params as { id: string };
+    // The heartbeat check is part of the delete, so a worker that just came back is never removed.
+    const gone = (
+      await ctx.pool.query(`DELETE FROM workers WHERE id=$1 AND workspace_id=$2 AND last_heartbeat <= now() - interval '30 seconds' RETURNING name`, [id, p.workspaceId])
+    ).rows[0];
+    if (!gone) {
+      const online = (await ctx.pool.query(`SELECT 1 FROM workers WHERE id=$1 AND workspace_id=$2`, [id, p.workspaceId])).rows[0];
+      throw online ? new AzhiError(ErrorClass.invalidInput, `worker ${id} is online; stop it before removing it`) : notFound(`worker ${id}`);
+    }
+    await audit(ctx, p.workspaceId, p.userId, 'worker.removed', { worker: id, name: gone.name });
+    return { removed: true };
+  });
+
   app.get('/v1/workers', async (req) =>
     (
       await ctx.pool.query(

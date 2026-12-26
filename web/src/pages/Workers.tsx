@@ -2,12 +2,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, atLeast } from '../api';
 import { useMe } from '../App';
-import { ago, Badge, ErrorNote, Json, Loading, PageHead, Panel, RunLink, Table, when } from '../ui';
+import { ago, Badge, ErrorNote, Json, Loading, PageHead, Panel, RunLink, Table, useConfirm, when } from '../ui';
 
 interface Concurrency { max_runs_per_repo: number; source: 'workspace' | 'server'; server_default: number; repos: Array<{ repo: string; running: string[]; held: string[] }> }
 interface Worker { id: string; name: string; owner_id: string; task_queue: string; capabilities: Record<string, any>; trust_policy: Record<string, any>; last_heartbeat: string; online: boolean }
 
 export function Workers() {
+  const me = useMe();
+  const admin = atLeast(me.data?.role, 'admin');
   const q = useQuery({ queryKey: ['workers'], queryFn: () => api<Worker[]>('/v1/workers'), refetchInterval: 5_000 });
   return (
     <>
@@ -17,7 +19,7 @@ export function Workers() {
         <Panel><div className="empty"><p className="empty-title">No worker has registered yet.</p></div></Panel>
       ) : (
         <div className="wk-list">
-          {q.data.map((w) => <WorkerCard key={w.id} w={w} />)}
+          {q.data.map((w) => <WorkerCard key={w.id} w={w} admin={admin} />)}
         </div>
       )}
       <RepoConcurrency />
@@ -93,7 +95,7 @@ function LocalFolders() {
   );
 }
 
-function WorkerCard({ w }: { w: Worker }) {
+function WorkerCard({ w, admin }: { w: Worker; admin: boolean }) {
   const stopped = new Date(w.last_heartbeat).getTime() <= 0;
   const runtimes = Object.entries(w.capabilities?.runtimes ?? {}) as Array<[string, any]>;
   return (
@@ -120,7 +122,34 @@ function WorkerCard({ w }: { w: Worker }) {
         ) : <span className="muted small">None reported</span>}
       </div>
       <details className="wk-caps"><summary>Capabilities</summary><Json value={w.capabilities} /></details>
+      {admin && !w.online ? <RemoveWorker w={w} /> : null}
     </article>
+  );
+}
+
+/** Forgets an offline worker for good. Names can repeat, so the confirmation gives the id too. */
+function RemoveWorker({ w }: { w: Worker }) {
+  const qc = useQueryClient();
+  const [ask, dialog] = useConfirm();
+  const remove = useMutation({
+    mutationFn: () => api(`/v1/workers/${encodeURIComponent(w.id)}`, { method: 'DELETE' }),
+    // Counts on other pages include this worker. A refusal means the list here is out of date.
+    onSettled: () => qc.invalidateQueries(),
+  });
+  const confirm = async () => {
+    const yes = await ask({
+      title: `Remove worker ${w.name}?`,
+      text: <><span className="mono">{w.id}</span> is removed from this workspace for good. Past runs keep their history. If this worker is started again, it registers again.</>,
+      confirm: 'Remove worker',
+    });
+    if (yes) remove.mutate();
+  };
+  return (
+    <footer className="wk-foot">
+      <ErrorNote error={remove.error} />
+      <button type="button" className="danger" disabled={remove.isPending} onClick={() => void confirm()} aria-label={`Remove worker ${w.name} ${w.id}`}>Remove worker</button>
+      {dialog}
+    </footer>
   );
 }
 

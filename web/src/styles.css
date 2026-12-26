@@ -2220,6 +2220,7 @@ details.reinstall > :not(summary) { margin-left: 0; margin-right: 0; }
 .wk-runtimes li b { font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
 .wk-caps summary { cursor: pointer; color: var(--accent); font-size: calc(13px * var(--fs, 1)); font-weight: 500; }
 
+.wk-foot { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; margin-top: auto; }
 .wk-lede { margin: 0 0 16px; max-width: 760px; }
 
 .wk-limit-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

@@ -112,6 +112,10 @@ npx azhi worker start --trust workspace-publishers
 Script nodes need [uv](https://docs.astral.sh/uv/) (Python 3.12) and/or [Bun](https://bun.sh) on
 the worker; the worker reports what it found and the run plan marks anything missing as a blocker.
 
+A worker that is gone for good stays listed as offline until an admin removes it with **Remove worker** on
+the Workers page. Only an offline worker can be removed; past runs keep their history, and a worker started
+again with the same data folder registers again.
+
 ## Tools for OpenCode steps
 
 OpenCode's search tools (`grep`, `glob`) run [ripgrep](https://github.com/BurntSushi/ripgrep). Each step
