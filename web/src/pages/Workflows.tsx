@@ -307,7 +307,7 @@ export function WorkflowPage({ slug }: { slug: string }) {
         </Popup>
       ) : null}
       {starting ? (
-        <Popup title="Start a run" sub={`${def?.name ?? slug} · v${current.version}`} size="narrow" onClose={() => setStarting(false)}>
+        <Popup title="Start a run" sub={`${def?.name ?? slug} · v${current.version}`} size="wide" onClose={() => setStarting(false)}>
           <StartRun versionId={current.id} slug={slug} draft={current.draft} schema={version.data?.plan?.inputsSchema ?? def?.inputs} plan={plan.data} workflowDefault={def?.model_defaults} />
         </Popup>
       ) : null}
